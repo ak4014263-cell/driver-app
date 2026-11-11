@@ -10,6 +10,19 @@ async function assertAdmin(context) {
       "Authentication required."
     );
   }
+
+  // Trusted Laravel → HTTPS gateway (X-Admin-Secret already verified server-side).
+  // Laravel admins are not Firebase Auth users; do not require users/{uid}.role.
+  if (context.auth.token && context.auth.token.adminGateway === true) {
+    return {
+      email: context.auth.token.email || null,
+      name: context.auth.token.name || null,
+      role: "admin",
+      isAdmin: true,
+      gateway: "laravel",
+    };
+  }
+
   const uid = context.auth.uid;
   const snap = await admin.firestore().collection("users").doc(uid).get();
   if (!snap.exists) {

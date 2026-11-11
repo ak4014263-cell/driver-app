@@ -7,14 +7,14 @@
  *   picked up / dispatched     → Order Shipped
  *   in transit / out for delivery → In Transit
  *   delivered                  → Order Completed
- *   cancelled / RTO            → Order Cancelled
+ *   cancelled / RTO            → No Rider Available (admin-action; NOT cancelled)
  */
 
 const OUR = {
   shipped: "Order Shipped",
   inTransit: "In Transit",
   completed: "Order Completed",
-  cancelled: "Order Cancelled",
+  noRider: "No Rider Available",
 };
 
 function normalize(status) {
@@ -41,8 +41,9 @@ function mapShadowfaxStatusToOurs(rawStatus) {
     s.includes("undelivered") ||
     s.includes("failed")
   ) {
+    // Business rule: Shadowfax cancel/RTO → Needs Action, not Order Cancelled
     return {
-      ourStatus: OUR.cancelled,
+      ourStatus: OUR.noRider,
       isTerminalCancel: true,
       isDelivered: false,
     };

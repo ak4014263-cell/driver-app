@@ -1,12 +1,6 @@
 {
+  "_comment": "firebase.json does NOT deploy Firestore indexes from this repo. Create these manually in Firebase Console → Firestore → Indexes. Single-field indexes are automatic.",
   "indexes": [
-    {
-      "collectionGroup": "restaurant_orders",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "shadowfax.awb", "order": "ASCENDING" }
-      ]
-    },
     {
       "collectionGroup": "restaurant_orders",
       "queryScope": "COLLECTION",
@@ -21,6 +15,14 @@
       "fields": [
         { "fieldPath": "status", "order": "ASCENDING" },
         { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "restaurant_orders",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "authorID", "order": "ASCENDING" },
+        { "fieldPath": "status", "order": "ASCENDING" }
       ]
     }
   ],

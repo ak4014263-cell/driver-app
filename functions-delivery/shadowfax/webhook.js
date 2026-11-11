@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const admin = require("firebase-admin");
 const {
   extractAwb,
@@ -8,6 +9,34 @@ const { mapShadowfaxStatusToOurs } = require("./statusMap");
 const { applyShadowfaxDeliveryEffects } = require("./completionEffects");
 const { createAdminAlert } = require("./adminAlerts");
 const { updateShadowfaxDailyStats } = require("./stats");
+
+function timingSafeEqualString(a, b) {
+  const left = Buffer.from(String(a || ""), "utf8");
+  const right = Buffer.from(String(b || ""), "utf8");
+  if (left.length !== right.length) {
+    // Still do a compare against itself to keep timing flatter
+    crypto.timingSafeEqual(left, left);
+    return false;
+  }
+  return crypto.timingSafeEqual(left, right);
+}
+
+function extractWebhookToken(req) {
+  const headerToken =
+    req.get("x-webhook-token") ||
+    req.get("X-Webhook-Token") ||
+    req.get("x-shadowfax-secret") ||
+    req.get("x-webhook-secret") ||
+    "";
+  if (headerToken) return String(headerToken).replace(/^Bearer\s+/i, "").trim();
+
+  const auth = req.get("authorization") || "";
+  if (auth) return String(auth).replace(/^Bearer\s+/i, "").trim();
+
+  // Query still accepted for portal convenience, but prefer header (query appears in logs)
+  const q = (req.query && (req.query.token || req.query.secret)) || "";
+  return String(q).trim();
+}
 
 /**
  * Apply a Shadowfax status update onto a restaurant_orders doc.
@@ -69,10 +98,23 @@ async function applyShadowfaxStatusUpdate(orderRef, orderData, {
   }
 
   if (mapped.isTerminalCancel) {
+    // Move to No Rider Available (admin-action). Do NOT Order Cancelled / refund.
+    await orderRef.set(
+      {
+        status: "No Rider Available",
+        shadowfax: {
+          ...(existing || {}),
+          status: rawStatus || existing.status || "cancelled",
+          failureReason: rawStatus || "shadowfax_cancelled_or_rto",
+          lastUpdate: admin.firestore.FieldValue.serverTimestamp(),
+        },
+      },
+      { merge: true }
+    );
     await createAdminAlert({
       orderId: orderRef.id,
       reason: "shadowfax_cancelled_or_rto",
-      details: { rawStatus, rawPayload },
+      details: { rawStatus, rawPayload, failureReason: rawStatus },
     });
   }
 
@@ -92,7 +134,9 @@ async function findOrderByAwb(awb) {
 
 /**
  * HTTPS webhook handler.
- * Verify via shared secret in query (?token=) or header (x-shadowfax-secret).
+ * Auth (prefer header — query tokens appear in access logs):
+ *   X-Webhook-Token: <SHADOWFAX_WEBHOOK_SECRET>
+ *   also accepts ?token= for portal convenience
  * TODO: replace with Shadowfax's official verification method when documented.
  */
 function createWebhookHandler({ webhookSecret }) {
@@ -103,15 +147,10 @@ function createWebhookHandler({ webhookSecret }) {
       return;
     }
 
-    const provided =
-      (req.query && (req.query.token || req.query.secret)) ||
-      req.get("x-shadowfax-secret") ||
-      req.get("x-webhook-secret") ||
-      (req.headers && req.headers.authorization) ||
-      "";
-
-    const expected = webhookSecret || "";
-    if (!expected || String(provided).replace(/^Bearer\s+/i, "") !== expected) {
+    const provided = extractWebhookToken(req);
+    const expected = String(webhookSecret || "");
+    if (!expected || !timingSafeEqualString(provided, expected)) {
+      // Never log token or full URL (query may contain secret)
       console.warn("[shadowfax] webhook auth failed");
       res.status(401).json({ ok: false, error: "unauthorized" });
       return;
@@ -121,8 +160,9 @@ function createWebhookHandler({ webhookSecret }) {
     console.log(
       JSON.stringify({
         msg: "shadowfax_webhook_raw",
+        method: req.method,
+        // Intentionally omit URL / query / headers (may contain secrets)
         raw: rawPayload,
-        query: req.query || {},
       })
     );
 

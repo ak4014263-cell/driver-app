@@ -14,6 +14,13 @@ const {
   createRefreshStatusHandler,
   createCancelOrderHandler,
 } = require("./shadowfax/callables");
+const { createAdminActionHandlers } = require("./shadowfax/adminActions");
+const { createAdminHttpHandler } = require("./shadowfax/adminHttp");
+const {
+  isLateDriverAcceptOnPartnerOrder,
+  revertLateDriverAccept,
+} = require("./shadowfax/driverOffers");
+const { PARTNER_ACTIVE, PARTNER_PENDING } = require("./shadowfax/constants");
 
 if (!admin.apps.length) {
   admin.initializeApp();
@@ -33,6 +40,8 @@ const SHADOWFAX_BASE_URL = defineString("SHADOWFAX_BASE_URL", {
 const SHADOWFAX_TOKEN = defineSecret("SHADOWFAX_TOKEN");
 const GOOGLE_GEOCODING_KEY = defineSecret("GOOGLE_GEOCODING_KEY");
 const SHADOWFAX_WEBHOOK_SECRET = defineSecret("SHADOWFAX_WEBHOOK_SECRET");
+// Shared with Laravel tangzo-admin-web (.env ADMIN_API_SECRET). Never expose to browser.
+const ADMIN_API_SECRET = defineSecret("ADMIN_API_SECRET");
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -129,6 +138,30 @@ exports.deliveryDispatch = functions
     }
 
     if (!orderData) return null;
+
+    // Late Accept race (req 1b): stale driver popup writes Driver Accepted /
+    // driverID onto an order already claimed by Shadowfax. Revert before any
+    // early-return. lateAcceptHandledAt prevents revert-write loops.
+    if (isLateDriverAcceptOnPartnerOrder(beforeData, orderData)) {
+      console.log(
+        "Order #" +
+          change.after.ref.id +
+          " late driver accept on Shadowfax order — reverting."
+      );
+      await revertLateDriverAccept(change.after.ref, beforeData, orderData);
+      return null;
+    }
+
+    // Ignore our own late-accept revert writes (partner + handled flag, no driver)
+    if (
+      (orderData.deliveryPartner === PARTNER_ACTIVE ||
+        orderData.deliveryPartner === PARTNER_PENDING) &&
+      orderData.shadowfax &&
+      orderData.shadowfax.lateAcceptHandledAt &&
+      !orderData.driverID
+    ) {
+      return null;
+    }
 
     // Terminal / active Shadowfax — never re-enter own-driver dispatch
     // (webhook status writes to In Transit / Completed must not restart dispatch).
@@ -1218,4 +1251,55 @@ exports.shadowfaxRecoverPending = functions
       }
     }
     return null;
+  });
+
+/*
+|--------------------------------------------------------------------------
+| Admin Shadowfax actions (retry / assign own driver / cancel+refund)
+| Callables kept for Firebase-Auth admins; tangzo-admin-web uses HTTP below.
+|--------------------------------------------------------------------------
+*/
+const adminActions = createAdminActionHandlers(getShadowfaxCredentials);
+
+exports.shadowfaxRetry = functions
+  .runWith({
+    timeoutSeconds: 120,
+    secrets: [SHADOWFAX_TOKEN, GOOGLE_GEOCODING_KEY],
+  })
+  .https.onCall(adminActions.shadowfaxRetry);
+
+exports.shadowfaxAssignOwnDriver = functions
+  .runWith({ timeoutSeconds: 60 })
+  .https.onCall(adminActions.shadowfaxAssignOwnDriver);
+
+exports.shadowfaxCancelAndRefund = functions
+  .runWith({
+    timeoutSeconds: 120,
+    secrets: [SHADOWFAX_TOKEN],
+  })
+  .https.onCall(adminActions.shadowfaxCancelAndRefund);
+
+exports.shadowfaxListOnlineDrivers = functions
+  .runWith({ timeoutSeconds: 60 })
+  .https.onCall(adminActions.shadowfaxListOnlineDrivers);
+
+/*
+|--------------------------------------------------------------------------
+| Admin HTTPS API for Laravel (shared secret — no Firebase Auth in browser)
+| POST https://us-central1-<project>.cloudfunctions.net/shadowfaxAdminApi
+| Header: X-Admin-Secret: <ADMIN_API_SECRET>
+| Body: { action, orderId?, driverId?, reason?, awb?, admin: { uid, email, name } }
+|--------------------------------------------------------------------------
+*/
+exports.shadowfaxAdminApi = functions
+  .runWith({
+    timeoutSeconds: 120,
+    secrets: [SHADOWFAX_TOKEN, GOOGLE_GEOCODING_KEY, ADMIN_API_SECRET],
+  })
+  .https.onRequest((req, res) => {
+    const handler = createAdminHttpHandler({
+      getCredentials: getShadowfaxCredentials,
+      getAdminSecret: () => ADMIN_API_SECRET.value(),
+    });
+    return handler(req, res);
   });

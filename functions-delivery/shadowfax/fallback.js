@@ -13,10 +13,14 @@ const {
 } = require("./resolvePincode");
 const { createAdminAlert } = require("./adminAlerts");
 const { incrementShadowfaxCreatedStat } = require("./stats");
+const { clearOrderOffersFromDrivers } = require("./driverOffers");
+const { assertModeMatchesBaseUrl } = require("./modeGuard");
+const {
+  STATUS_NO_RIDER,
+  PARTNER_PENDING,
+  PARTNER_ACTIVE,
+} = require("./constants");
 
-const STATUS_NO_RIDER = "No Rider Available";
-const PARTNER_PENDING = "shadowfax_pending";
-const PARTNER_ACTIVE = "shadowfax";
 const PENDING_STALE_DEFAULT_MS = 5 * 60 * 1000;
 
 function shouldSkipDispatchForPartner(orderData) {
@@ -154,11 +158,24 @@ async function claimOrderForShadowfax(orderRef, { mode, reason }) {
     ) {
       throw new Error("already-claimed");
     }
-    if (data.driverID) throw new Error("has-own-driver");
+    // 1c: if our driver already accepted, claim MUST fail.
+    // Driver Pending (offer waiting) IS reclaimable — we clear the offer next.
+    if (data.status === "Driver Accepted") {
+      throw new Error("status-not-eligible:Driver Accepted");
+    }
+    if (
+      data.status === "Order Shipped" ||
+      data.status === "In Transit" ||
+      data.status === "Order Completed" ||
+      data.status === "Order Cancelled"
+    ) {
+      throw new Error("status-not-eligible:" + data.status);
+    }
     if (data.status === STATUS_NO_RIDER) throw new Error("already-no-rider");
     if (
       data.status !== "Order Accepted" &&
-      data.status !== "Driver Rejected"
+      data.status !== "Driver Rejected" &&
+      data.status !== "Driver Pending"
     ) {
       throw new Error("status-not-eligible:" + data.status);
     }
@@ -167,7 +184,10 @@ async function claimOrderForShadowfax(orderRef, { mode, reason }) {
       orderRef,
       {
         deliveryPartner: PARTNER_PENDING,
+        // Clear any Tangzo driver offer reservation
         driverID: null,
+        driver: admin.firestore.FieldValue.delete(),
+        status: "Order Accepted",
         shadowfax: {
           ...(data.shadowfax || {}),
           mode: mode || "staging",
@@ -355,6 +375,8 @@ async function runShadowfaxFallback(
       reason,
     });
   } catch (error) {
+    // Includes has-own-driver / status-not-eligible when a Tangzo driver
+    // accepted first — Shadowfax must not proceed (req 1c).
     logDecision({
       orderId,
       decision: "claim_aborted",
@@ -362,6 +384,16 @@ async function runShadowfaxFallback(
       mode: shadowfaxMode,
     });
     return "skipped";
+  }
+
+  // Immediately revoke stale driver popups (req 1a)
+  try {
+    await clearOrderOffersFromDrivers(orderId, claimedData || orderData);
+  } catch (error) {
+    console.error(
+      "[shadowfax] clearOrderOffersFromDrivers failed",
+      error.message || error
+    );
   }
 
   const freshSnap = await orderRef.get();
@@ -710,6 +742,29 @@ async function maybeShadowfaxAfterNoDriver(orderRef, orderData, credentials, met
     await markNoRiderAvailable(orderRef, orderData, "missing_credentials", {
       note: "SHADOWFAX_TOKEN / SHADOWFAX_BASE_URL not available on function",
       mode: config.shadowfaxMode,
+    });
+    return { action: "done", result: "no_rider", config };
+  }
+
+  const modeCheck = assertModeMatchesBaseUrl(
+    config.shadowfaxMode,
+    credentials.baseUrl
+  );
+  if (!modeCheck.ok) {
+    console.error(
+      JSON.stringify({
+        msg: "shadowfax_mode_mismatch",
+        orderId: orderRef.id,
+        reason: modeCheck.reason,
+        configMode: config.shadowfaxMode,
+        urlMode: modeCheck.urlMode,
+      })
+    );
+    await markNoRiderAvailable(orderRef, orderData, "mode_baseurl_mismatch", {
+      reason: modeCheck.reason,
+      configMode: config.shadowfaxMode,
+      urlMode: modeCheck.urlMode,
+      baseUrl: credentials.baseUrl,
     });
     return { action: "done", result: "no_rider", config };
   }
