@@ -1,0 +1,84 @@
+# Root / shared
+.DS_Store
+Thumbs.db
+*.log
+*.swp
+*~
+
+# Env / secrets (never commit)
+.env
+.env.*
+!.env.example
+!**/.env.example
+**/serviceAccount*.json
+**/service-account*.json
+**/*-firebase-adminsdk-*.json
+**/google-services-key.json
+**/credentials.json
+
+# Firebase
+.firebase/
+firebase-debug.log
+firebase-debug.*.log
+ui-debug.log
+firestore-debug.log
+pubsub-debug.log
+
+# Node / Cloud Functions
+**/node_modules/
+functions/lib/
+functions/.env
+functions/.env.*
+!functions/.env.example
+functions/*.local
+functions-delivery/.env
+functions-delivery/.env.*
+!functions-delivery/.env.example
+functions-delivery/*.local
+
+# Flutter / Dart
+**/.dart_tool/
+**/.packages
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+**/build/
+**/coverage/
+**/.pub-cache/
+**/.pub/
+**/doc/api/
+*.iml
+.idea/
+
+# Android / iOS build artifacts
+**/android/.gradle/
+**/android/local.properties
+**/android/app/debug/
+**/android/app/profile/
+**/android/app/release/
+**/android/**/key.properties
+**/android/**/*.jks
+**/android/**/*.keystore
+**/ios/Pods/
+**/ios/.symlinks/
+**/ios/Flutter/Flutter.framework
+**/ios/Flutter/Flutter.podspec
+**/ios/Flutter/Generated.xcconfig
+**/ios/Flutter/ephemeral/
+**/ios/ServiceDefinitions.json
+
+# Laravel admin
+tangzo-admin-web/vendor/
+tangzo-admin-web/node_modules/
+tangzo-admin-web/.env
+tangzo-admin-web/storage/logs/*.log
+tangzo-admin-web/bootstrap/cache/*.php
+!tangzo-admin-web/bootstrap/cache/.gitignore
+
+# Misc
+*.apk
+*.aab
+*.ipa
+*.dSYM.zip
+*.dSYM
+.cursor/
+agent-transcripts/

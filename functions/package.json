@@ -1,0 +1,27 @@
+{
+  "name": "tangzo-functions",
+  "description": "Tangzo Cloud Functions — Redis realtime layer (location, presence). Does not replace deleteUser.",
+  "engines": {
+    "node": "22"
+  },
+  "main": "lib/index.js",
+  "scripts": {
+    "build": "tsc",
+    "build:watch": "tsc --watch",
+    "lint": "tsc --noEmit",
+    "test": "npm run build && node --test lib/cache/*.test.js lib/menu/*.test.js",
+    "redis:ping": "npm run build && node lib/scripts/redis_ping.js",
+    "serve": "npm run build && firebase emulators:start --only functions",
+    "deploy": "firebase deploy --only functions:redis-realtime"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.2",
+    "firebase-admin": "^13.0.2",
+    "firebase-functions": "^6.3.0",
+    "ioredis": "^5.4.2"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  },
+  "private": true
+}
