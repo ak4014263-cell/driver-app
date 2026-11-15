@@ -169,7 +169,7 @@ function computeOrderPayable(orderData) {
   // Match cart_controller: free delivery zeroes deliveryCharges only; tip stays.
   const deliveryPortion = isFreeDelivery ? 0 : deliveryCharges;
 
-  const productValue = roundAmount(
+  let productValue = roundAmount(
     subTotal -
       totalDiscount +
       totalTaxAmount +
@@ -178,6 +178,28 @@ function computeOrderPayable(orderData) {
       packagingCharge +
       platformFee
   );
+
+  // Fallbacks when cart math yields 0 (test SKUs / odd field shapes).
+  if (productValue <= 0) {
+    const storedCandidates = [
+      orderData.finalTotal,
+      orderData.final_total,
+      orderData.total_amount,
+      orderData.totalAmount,
+      orderData.vendor && orderData.vendor.price,
+    ];
+    for (const c of storedCandidates) {
+      const n = roundAmount(toNumber(c));
+      if (n > 0) {
+        productValue = n;
+        break;
+      }
+    }
+  }
+  // Shadowfax rejects / mis-handles zero product_value on staging tests.
+  if (productValue <= 0) {
+    productValue = 1;
+  }
 
   const paymentMethod = String(orderData.payment_method || "")
     .trim()

@@ -1,14 +1,15 @@
 /**
- * Ensure config.shadowfaxMode matches SHADOWFAX_BASE_URL host.
- * staging  ↔ dale.staging.shadowfax.in (or any URL containing "staging")
- * production ↔ dale.shadowfax.in without "staging"
+ * Ensure config.shadowfaxMode matches SHADOWFAX_HL_BASE_URL host.
+ * staging  ↔ *.staging.shadowfax.in
+ * production ↔ hlbackend / api.shadowfax.in without "staging"
  */
 
 function classifyBaseUrl(baseUrl) {
   const url = String(baseUrl || "").toLowerCase();
   if (!url) return "unknown";
   if (url.includes("staging")) return "staging";
-  if (url.includes("dale.shadowfax.in")) return "production";
+  if (url.includes("hlbackend")) return "production";
+  if (url.includes("api.shadowfax.in")) return "production";
   if (url.includes("shadowfax.in")) return "production";
   return "unknown";
 }
@@ -17,9 +18,10 @@ function classifyBaseUrl(baseUrl) {
  * @returns {{ ok: boolean, urlMode: string, reason?: string }}
  */
 function assertModeMatchesBaseUrl(shadowfaxMode, baseUrl) {
-  const mode = String(shadowfaxMode || "").toLowerCase() === "production"
-    ? "production"
-    : "staging";
+  const mode =
+    String(shadowfaxMode || "").toLowerCase() === "production"
+      ? "production"
+      : "staging";
   const urlMode = classifyBaseUrl(baseUrl);
 
   if (urlMode === "unknown") {
@@ -27,7 +29,7 @@ function assertModeMatchesBaseUrl(shadowfaxMode, baseUrl) {
       ok: false,
       urlMode,
       reason:
-        "SHADOWFAX_BASE_URL could not be classified as staging or production: " +
+        "SHADOWFAX_HL_BASE_URL could not be classified as staging or production: " +
         String(baseUrl || ""),
     };
   }
@@ -39,7 +41,7 @@ function assertModeMatchesBaseUrl(shadowfaxMode, baseUrl) {
       reason:
         "config.shadowfaxMode=" +
         mode +
-        " does not match SHADOWFAX_BASE_URL mode=" +
+        " does not match SHADOWFAX_HL_BASE_URL mode=" +
         urlMode +
         " (" +
         String(baseUrl || "") +

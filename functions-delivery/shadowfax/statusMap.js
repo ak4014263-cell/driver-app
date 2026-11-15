@@ -73,14 +73,20 @@ function mapShadowfaxStatusToOurs(rawStatus) {
     };
   }
 
+  // Hyperlocal Marketplace tokens (ACCEPTED, ALLOTTED, ARRIVED_AT_PICKUP, …)
   if (
     s.includes("dispatched") ||
     s.includes("picked") ||
     s.includes("pickup") ||
     s.includes("assigned") ||
     s.includes("allotted") ||
+    s.includes("accepted") ||
+    s.includes("arrived") ||
     s === "created" ||
-    s.includes("manifest")
+    s === "new" ||
+    s.includes("manifest") ||
+    s.includes("booked") ||
+    s.includes("pending pickup")
   ) {
     return {
       ourStatus: OUR.shipped,

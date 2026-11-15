@@ -1,5 +1,10 @@
 const admin = require("firebase-admin");
-const { createShadowfaxClient, extractRider } = require("./shadowfaxClient");
+const {
+  createHyperlocalClient,
+  extractHlRider,
+  extractHlStatus,
+  extractSfxOrderId,
+} = require("./hyperlocalClient");
 const { applyShadowfaxStatusUpdate, findOrderByAwb } = require("./webhook");
 const { createAdminAlert } = require("./adminAlerts");
 
@@ -11,8 +16,6 @@ async function assertAdmin(context) {
     );
   }
 
-  // Trusted Laravel → HTTPS gateway (X-Admin-Secret already verified server-side).
-  // Laravel admins are not Firebase Auth users; do not require users/{uid}.role.
   if (context.auth.token && context.auth.token.adminGateway === true) {
     return {
       email: context.auth.token.email || null,
@@ -33,7 +36,6 @@ async function assertAdmin(context) {
   }
   const user = snap.data() || {};
   const role = String(user.role || "").toLowerCase();
-  // TODO: confirm admin role values used in this project (admin / Admin / etc.)
   if (role !== "admin" && user.isAdmin !== true && user.admin !== true) {
     throw new (require("firebase-functions").https.HttpsError)(
       "permission-denied",
@@ -43,9 +45,28 @@ async function assertAdmin(context) {
   return user;
 }
 
-function createRefreshStatusHandler({ baseUrl, token }) {
+function resolveOrderTrackingId(orderData, awbInput) {
+  const sf = (orderData && orderData.shadowfax) || {};
+  return sf.sfxOrderId || sf.awb || awbInput || null;
+}
+
+function createHlClientFromCredentials(credentials) {
+  return createHyperlocalClient({
+    baseUrl: credentials.hlBaseUrl || credentials.baseUrl,
+    token: credentials.hlToken || null,
+    clientId: credentials.hlClientId || null,
+    clientSecret: credentials.hlClientSecret || null,
+  });
+}
+
+function createRefreshStatusHandler(credentialsOrGetter) {
   return async (data, context) => {
     await assertAdmin(context);
+    const credentials =
+      typeof credentialsOrGetter === "function"
+        ? credentialsOrGetter()
+        : credentialsOrGetter;
+
     const orderId = data && data.orderId;
     const awbInput = data && data.awb;
     if (!orderId && !awbInput) {
@@ -57,7 +78,11 @@ function createRefreshStatusHandler({ baseUrl, token }) {
 
     let orderDoc = null;
     if (orderId) {
-      const snap = await admin.firestore().collection("restaurant_orders").doc(orderId).get();
+      const snap = await admin
+        .firestore()
+        .collection("restaurant_orders")
+        .doc(orderId)
+        .get();
       if (!snap.exists) {
         throw new (require("firebase-functions").https.HttpsError)(
           "not-found",
@@ -70,45 +95,105 @@ function createRefreshStatusHandler({ baseUrl, token }) {
       if (!orderDoc) {
         throw new (require("firebase-functions").https.HttpsError)(
           "not-found",
-          "Order not found for AWB"
+          "Order not found for SFX ID"
         );
       }
     }
 
     const orderData = orderDoc.data();
-    const awb = (orderData.shadowfax && orderData.shadowfax.awb) || awbInput;
-    if (!awb) {
+    const trackingId = resolveOrderTrackingId(orderData, awbInput);
+    if (!trackingId) {
       throw new (require("firebase-functions").https.HttpsError)(
         "failed-precondition",
-        "Order has no Shadowfax AWB"
+        "Order has no Shadowfax sfx_order_id"
       );
     }
 
-    const client = createShadowfaxClient({ baseUrl, token });
-    const tracked = await client.trackOrder(awb);
-    const rider = tracked.rider || extractRider(tracked.raw);
+    const client = createHlClientFromCredentials(credentials);
+    const tracked = await client.getOrderStatus(trackingId);
+    let rawStatus = tracked.status || extractHlStatus(tracked.raw);
+    const rider = tracked.rider || extractHlRider(tracked.raw);
+    if (
+      !rawStatus &&
+      tracked.raw &&
+      /success/i.test(String(tracked.raw.message || ""))
+    ) {
+      rawStatus = "ACCEPTED";
+    }
 
-    const mapped = await applyShadowfaxStatusUpdate(orderDoc.ref, orderData, {
-      rawStatus: tracked.status,
+    const terminal =
+      orderData.status === "Order Completed" ||
+      orderData.status === "Order Cancelled";
+    if (
+      trackingId &&
+      !terminal &&
+      (orderData.status === "No Rider Available" ||
+        !orderData.deliveryPartner ||
+        orderData.deliveryPartner === "shadowfax_pending")
+    ) {
+      await orderDoc.ref.set(
+        {
+          deliveryPartner: "shadowfax",
+          driverID: null,
+          status:
+            orderData.status === "No Rider Available"
+              ? "Order Shipped"
+              : orderData.status,
+          shadowfax: {
+            ...(orderData.shadowfax || {}),
+            sfxOrderId: String(trackingId),
+            awb: String(trackingId),
+            product: "hyperlocal",
+            reason: admin.firestore.FieldValue.delete(),
+            failure: admin.firestore.FieldValue.delete(),
+            failureReason: admin.firestore.FieldValue.delete(),
+            lastUpdate: admin.firestore.FieldValue.serverTimestamp(),
+          },
+        },
+        { merge: true }
+      );
+      const reloaded = await orderDoc.ref.get();
+      if (reloaded.exists) {
+        orderDoc = reloaded;
+      }
+    }
+
+    const freshData = orderDoc.data();
+    const mapped = await applyShadowfaxStatusUpdate(orderDoc.ref, freshData, {
+      rawStatus,
       rawPayload: tracked.raw,
       source: "refresh_callable",
       rider,
     });
 
+    const after = (await orderDoc.ref.get()).data() || freshData;
+
     return {
       ok: true,
       orderId: orderDoc.id,
-      awb,
-      shadowfaxStatus: tracked.status,
-      ourStatus: mapped.ourStatus,
+      awb: trackingId,
+      sfxOrderId:
+        (after.shadowfax && after.shadowfax.sfxOrderId) || trackingId,
+      product: "hyperlocal",
+      shadowfaxStatus:
+        rawStatus || (after.shadowfax && after.shadowfax.status) || null,
+      ourStatus: mapped.ourStatus || after.status || null,
+      deliveryPartner: after.deliveryPartner || null,
+      rider: rider || (after.shadowfax && after.shadowfax.rider) || null,
+      statusDisplay: rawStatus || null,
       raw: tracked.raw,
     };
   };
 }
 
-function createCancelOrderHandler({ baseUrl, token }) {
+function createCancelOrderHandler(credentialsOrGetter) {
   return async (data, context) => {
     await assertAdmin(context);
+    const credentials =
+      typeof credentialsOrGetter === "function"
+        ? credentialsOrGetter()
+        : credentialsOrGetter;
+
     const orderId = data && data.orderId;
     if (!orderId) {
       throw new (require("firebase-functions").https.HttpsError)(
@@ -117,7 +202,11 @@ function createCancelOrderHandler({ baseUrl, token }) {
       );
     }
 
-    const snap = await admin.firestore().collection("restaurant_orders").doc(orderId).get();
+    const snap = await admin
+      .firestore()
+      .collection("restaurant_orders")
+      .doc(orderId)
+      .get();
     if (!snap.exists) {
       throw new (require("firebase-functions").https.HttpsError)(
         "not-found",
@@ -125,19 +214,21 @@ function createCancelOrderHandler({ baseUrl, token }) {
       );
     }
     const orderData = snap.data();
-    const awb = orderData.shadowfax && orderData.shadowfax.awb;
-    if (!awb) {
+    const trackingId = resolveOrderTrackingId(orderData);
+    if (!trackingId) {
       throw new (require("firebase-functions").https.HttpsError)(
         "failed-precondition",
-        "Order has no Shadowfax AWB"
+        "Order has no Shadowfax sfx_order_id"
       );
     }
 
-    const client = createShadowfaxClient({ baseUrl, token });
-    // TODO: confirm cancel endpoint + body with Shadowfax docs
     let raw = null;
     try {
-      const result = await client.cancelOrder(awb, data.reason || "cancelled_by_admin");
+      const client = createHlClientFromCredentials(credentials);
+      const result = await client.cancelOrder(trackingId, {
+        reason: data.reason || "cancelled_by_admin",
+        user: data.user || "Seller",
+      });
       raw = result.raw;
     } catch (error) {
       await createAdminAlert({
@@ -146,11 +237,12 @@ function createCancelOrderHandler({ baseUrl, token }) {
         details: {
           message: error.message || String(error),
           response: error.response || null,
+          product: "hyperlocal",
         },
       });
       throw new (require("firebase-functions").https.HttpsError)(
         "internal",
-        "Shadowfax cancel failed (endpoint TODO). See adminAlerts."
+        "Shadowfax cancel failed. See adminAlerts."
       );
     }
 
@@ -175,10 +267,16 @@ function createCancelOrderHandler({ baseUrl, token }) {
     await createAdminAlert({
       orderId,
       reason: "shadowfax_cancelled_by_admin",
-      details: { awb, raw },
+      details: { sfxOrderId: trackingId, awb: trackingId, raw },
     });
 
-    return { ok: true, orderId, awb, raw };
+    return {
+      ok: true,
+      orderId,
+      awb: trackingId,
+      sfxOrderId: trackingId,
+      raw,
+    };
   };
 }
 
@@ -186,4 +284,6 @@ module.exports = {
   createRefreshStatusHandler,
   createCancelOrderHandler,
   assertAdmin,
+  resolveOrderTrackingId,
+  extractSfxOrderId,
 };

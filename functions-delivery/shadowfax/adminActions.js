@@ -1,10 +1,10 @@
 const admin = require("firebase-admin");
-const { assertAdmin } = require("./callables");
+const { assertAdmin, resolveOrderTrackingId } = require("./callables");
 const { createAdminAlert } = require("./adminAlerts");
-const { runShadowfaxFallback } = require("./fallback");
+const { runHyperlocalFallback } = require("./hyperlocalFallback");
 const { getDeliveryConfig } = require("./config");
 const { assertModeMatchesBaseUrl } = require("./modeGuard");
-const { createShadowfaxClient } = require("./shadowfaxClient");
+const { createHyperlocalClient } = require("./hyperlocalClient");
 const { computeOrderPayable } = require("./orderAmount");
 const { clearOrderOffersFromDrivers } = require("./driverOffers");
 
@@ -166,7 +166,8 @@ function createAdminActionHandlers(getCredentials) {
 
     const credentials = getCredentials();
     const config = await getDeliveryConfig();
-    const modeCheck = assertModeMatchesBaseUrl(config.shadowfaxMode, credentials.baseUrl);
+    const baseUrl = credentials.hlBaseUrl || credentials.baseUrl;
+    const modeCheck = assertModeMatchesBaseUrl(config.shadowfaxMode, baseUrl);
     if (!modeCheck.ok) {
       throw new HttpsError("failed-precondition", modeCheck.reason);
     }
@@ -181,12 +182,14 @@ function createAdminActionHandlers(getCredentials) {
         shadowfax: {
           ...(orderData.shadowfax || {}),
           awb: admin.firestore.FieldValue.delete(),
+          sfxOrderId: admin.firestore.FieldValue.delete(),
           failure: admin.firestore.FieldValue.delete(),
           failureReason: admin.firestore.FieldValue.delete(),
           recoveryAttempted: admin.firestore.FieldValue.delete(),
           recoveryInProgress: false,
           reason: "admin_retry_shadowfax",
           mode: config.shadowfaxMode,
+          product: "hyperlocal",
           graceStartedAt: admin.firestore.Timestamp.fromMillis(Date.now() - 999999),
           lastUpdate: admin.firestore.FieldValue.serverTimestamp(),
         },
@@ -195,20 +198,23 @@ function createAdminActionHandlers(getCredentials) {
     );
 
     orderData = (await orderRef.get()).data();
-    const result = await runShadowfaxFallback(orderRef, orderData, {
-      baseUrl: credentials.baseUrl,
-      token: credentials.token,
-      geocodingKey: credentials.geocodingKey,
+    const result = await runHyperlocalFallback(orderRef, orderData, {
+      baseUrl,
+      token: credentials.hlToken || null,
+      clientId: credentials.hlClientId || null,
+      clientSecret: credentials.hlClientSecret || null,
+      clientCode: credentials.hlClientCode || null,
       mode: config.shadowfaxMode,
       reason: "admin_retry_shadowfax",
     });
 
     await logAdminAction(orderId, context.auth.uid, "retry_shadowfax", {
       result,
+      product: "hyperlocal",
       adminEmail: adminUser.email || null,
     });
 
-    return { ok: true, result };
+    return { ok: true, result, product: "hyperlocal" };
   }
 
   async function shadowfaxAssignOwnDriver(data, context) {
@@ -252,6 +258,7 @@ function createAdminActionHandlers(getCredentials) {
             clearedByAdmin: true,
             clearedReason: "assign_own_driver",
             awb: admin.firestore.FieldValue.delete(),
+            sfxOrderId: admin.firestore.FieldValue.delete(),
             lastUpdate: admin.firestore.FieldValue.serverTimestamp(),
           },
         },
@@ -299,22 +306,30 @@ function createAdminActionHandlers(getCredentials) {
     const orderData = snap.data();
 
     const credentials = getCredentials();
-    const awb = orderData.shadowfax && orderData.shadowfax.awb;
-    if (awb && credentials.token && credentials.baseUrl) {
+    const trackingId = resolveOrderTrackingId(orderData);
+    if (trackingId) {
       try {
-        const client = createShadowfaxClient({
-          baseUrl: credentials.baseUrl,
-          token: credentials.token,
+        const client = createHyperlocalClient({
+          baseUrl: credentials.hlBaseUrl || credentials.baseUrl,
+          token: credentials.hlToken || null,
+          clientId: credentials.hlClientId || null,
+          clientSecret: credentials.hlClientSecret || null,
         });
-        // TODO: confirm cancel endpoint with Shadowfax
-        await client.cancelOrder(awb, data.reason || "cancelled_by_admin");
+        await client.cancelOrder(trackingId, {
+          reason: data.reason || "cancelled_by_admin",
+          user: "Seller",
+        });
       } catch (error) {
         await createAdminAlert({
           orderId,
           reason: "shadowfax_cancel_before_refund_failed",
-          details: { message: error.message || String(error), awb },
+          details: {
+            message: error.message || String(error),
+            sfxOrderId: trackingId,
+            product: "hyperlocal",
+          },
         });
-        // Continue with local cancel/refund — admin may resolve AWB manually
+        // Continue with local cancel/refund — admin may resolve manually
       }
     }
 

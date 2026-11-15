@@ -69,7 +69,8 @@ if (!steps) {
 
   for (const step of steps) {
     const body = {
-      // Defensive shapes the webhook parser accepts
+      // Hyperlocal shapes the webhook parser accepts
+      sfx_order_id: args.awb,
       awb_number: args.awb,
       awb: args.awb,
       status: step.status,

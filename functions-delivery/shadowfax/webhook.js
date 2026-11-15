@@ -1,10 +1,10 @@
 const crypto = require("crypto");
 const admin = require("firebase-admin");
 const {
-  extractAwb,
-  extractTrackStatus,
-  extractRider,
-} = require("./shadowfaxClient");
+  extractSfxOrderId,
+  extractHlStatus,
+  extractHlRider,
+} = require("./hyperlocalClient");
 const { mapShadowfaxStatusToOurs } = require("./statusMap");
 const { applyShadowfaxDeliveryEffects } = require("./completionEffects");
 const { createAdminAlert } = require("./adminAlerts");
@@ -14,7 +14,6 @@ function timingSafeEqualString(a, b) {
   const left = Buffer.from(String(a || ""), "utf8");
   const right = Buffer.from(String(b || ""), "utf8");
   if (left.length !== right.length) {
-    // Still do a compare against itself to keep timing flatter
     crypto.timingSafeEqual(left, left);
     return false;
   }
@@ -33,7 +32,6 @@ function extractWebhookToken(req) {
   const auth = req.get("authorization") || "";
   if (auth) return String(auth).replace(/^Bearer\s+/i, "").trim();
 
-  // Query still accepted for portal convenience, but prefer header (query appears in logs)
   const q = (req.query && (req.query.token || req.query.secret)) || "";
   return String(q).trim();
 }
@@ -42,12 +40,11 @@ function extractWebhookToken(req) {
  * Apply a Shadowfax status update onto a restaurant_orders doc.
  * Used by webhook + refresh callable.
  */
-async function applyShadowfaxStatusUpdate(orderRef, orderData, {
-  rawStatus,
-  rawPayload,
-  source,
-  rider,
-}) {
+async function applyShadowfaxStatusUpdate(
+  orderRef,
+  orderData,
+  { rawStatus, rawPayload, source, rider }
+) {
   const existing = orderData.shadowfax || {};
   const mapped = mapShadowfaxStatusToOurs(rawStatus);
   const historyEntry = {
@@ -60,6 +57,7 @@ async function applyShadowfaxStatusUpdate(orderRef, orderData, {
   const patch = {
     shadowfax: {
       ...existing,
+      product: "hyperlocal",
       status: rawStatus || existing.status || null,
       lastUpdate: admin.firestore.FieldValue.serverTimestamp(),
       lastWebhookRaw: rawPayload || null,
@@ -71,11 +69,10 @@ async function applyShadowfaxStatusUpdate(orderRef, orderData, {
     patch.shadowfax.rider = rider;
   }
 
-  // Only move our status forward when mapping is known; never restart dispatch
-  // (deliveryPartner stays 'shadowfax' → deliveryDispatch early-returns).
   if (mapped.ourStatus) {
     const current = orderData.status;
-    const terminal = current === "Order Completed" || current === "Order Cancelled";
+    const terminal =
+      current === "Order Completed" || current === "Order Cancelled";
     if (!terminal) {
       patch.status = mapped.ourStatus;
     }
@@ -98,12 +95,12 @@ async function applyShadowfaxStatusUpdate(orderRef, orderData, {
   }
 
   if (mapped.isTerminalCancel) {
-    // Move to No Rider Available (admin-action). Do NOT Order Cancelled / refund.
     await orderRef.set(
       {
         status: "No Rider Available",
         shadowfax: {
           ...(existing || {}),
+          product: "hyperlocal",
           status: rawStatus || existing.status || "cancelled",
           failureReason: rawStatus || "shadowfax_cancelled_or_rto",
           lastUpdate: admin.firestore.FieldValue.serverTimestamp(),
@@ -122,26 +119,32 @@ async function applyShadowfaxStatusUpdate(orderRef, orderData, {
 }
 
 async function findOrderByAwb(awb) {
-  const snap = await admin
+  const id = String(awb);
+  const bySfx = await admin
     .firestore()
     .collection("restaurant_orders")
-    .where("shadowfax.awb", "==", String(awb))
+    .where("shadowfax.sfxOrderId", "==", id)
     .limit(1)
     .get();
-  if (snap.empty) return null;
-  return snap.docs[0];
+  if (!bySfx.empty) return bySfx.docs[0];
+
+  const byAwb = await admin
+    .firestore()
+    .collection("restaurant_orders")
+    .where("shadowfax.awb", "==", id)
+    .limit(1)
+    .get();
+  if (byAwb.empty) return null;
+  return byAwb.docs[0];
 }
 
 /**
  * HTTPS webhook handler.
  * Auth (prefer header — query tokens appear in access logs):
  *   X-Webhook-Token: <SHADOWFAX_WEBHOOK_SECRET>
- *   also accepts ?token= for portal convenience
- * TODO: replace with Shadowfax's official verification method when documented.
  */
 function createWebhookHandler({ webhookSecret }) {
   return async (req, res) => {
-    // Always ack quickly after auth — Shadowfax may retry on slow responses
     if (req.method !== "POST" && req.method !== "GET") {
       res.status(405).send("Method Not Allowed");
       return;
@@ -150,7 +153,6 @@ function createWebhookHandler({ webhookSecret }) {
     const provided = extractWebhookToken(req);
     const expected = String(webhookSecret || "");
     if (!expected || !timingSafeEqualString(provided, expected)) {
-      // Never log token or full URL (query may contain secret)
       console.warn("[shadowfax] webhook auth failed");
       res.status(401).json({ ok: false, error: "unauthorized" });
       return;
@@ -161,44 +163,46 @@ function createWebhookHandler({ webhookSecret }) {
       JSON.stringify({
         msg: "shadowfax_webhook_raw",
         method: req.method,
-        // Intentionally omit URL / query / headers (may contain secrets)
         raw: rawPayload,
       })
     );
 
-    // Defensive field extraction — TODO: confirm official webhook schema
-    const awb =
-      extractAwb(rawPayload) ||
+    const sfxOrderId =
+      extractSfxOrderId(rawPayload) ||
+      rawPayload.sfx_order_id ||
       rawPayload.awb_number ||
       rawPayload.awb ||
-      (rawPayload.data && (rawPayload.data.awb_number || rawPayload.data.awb)) ||
+      (rawPayload.data &&
+        (rawPayload.data.sfx_order_id ||
+          rawPayload.data.awb_number ||
+          rawPayload.data.awb)) ||
       null;
 
     const rawStatus =
-      extractTrackStatus(rawPayload) ||
+      extractHlStatus(rawPayload) ||
       rawPayload.status ||
       rawPayload.order_status ||
       rawPayload.current_status ||
       null;
 
-    const rider = extractRider(rawPayload);
+    const rider = extractHlRider(rawPayload);
 
-    if (!awb) {
-      console.warn("[shadowfax] webhook missing awb — logged only");
-      res.status(200).json({ ok: true, ignored: "missing_awb" });
+    if (!sfxOrderId) {
+      console.warn("[shadowfax] webhook missing sfx_order_id — logged only");
+      res.status(200).json({ ok: true, ignored: "missing_sfx_order_id" });
       return;
     }
 
     try {
-      const orderDoc = await findOrderByAwb(awb);
+      const orderDoc = await findOrderByAwb(sfxOrderId);
       if (!orderDoc) {
-        console.warn("[shadowfax] webhook awb not found:", awb);
+        console.warn("[shadowfax] webhook sfx_order_id not found:", sfxOrderId);
         await createAdminAlert({
           orderId: null,
-          reason: "webhook_unknown_awb",
-          details: { awb, rawPayload },
+          reason: "webhook_unknown_sfx_order_id",
+          details: { sfxOrderId, rawPayload },
         });
-        res.status(200).json({ ok: true, ignored: "unknown_awb" });
+        res.status(200).json({ ok: true, ignored: "unknown_sfx_order_id" });
         return;
       }
 
@@ -212,11 +216,13 @@ function createWebhookHandler({ webhookSecret }) {
       res.status(200).json({ ok: true, orderId: orderDoc.id });
     } catch (error) {
       console.error("[shadowfax] webhook handler error", error);
-      // Still 200 to avoid endless retries if our bug — alert admin instead
       await createAdminAlert({
         orderId: null,
         reason: "webhook_handler_error",
-        details: { awb, message: error.message || String(error) },
+        details: {
+          sfxOrderId,
+          message: error.message || String(error),
+        },
       });
       res.status(200).json({ ok: false, error: "handler_error" });
     }

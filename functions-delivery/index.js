@@ -31,37 +31,62 @@ const MAX_DISPATCH_ATTEMPTS = 6;
 
 // Non-secret: loaded from functions-delivery/.env or .env.<projectId> on deploy.
 // There is no `firebase functions:params:set` — use dotenv files (see .env.example).
-const SHADOWFAX_BASE_URL = defineString("SHADOWFAX_BASE_URL", {
-  default: "https://dale.staging.shadowfax.in/api",
+/** Hyperlocal Marketplace API host (food). No /api suffix. */
+const SHADOWFAX_HL_BASE_URL = defineString("SHADOWFAX_HL_BASE_URL", {
+  default: "https://hlbackend.staging.shadowfax.in",
+});
+/** Merchant client_code shared by Shadowfax for Hyperlocal place-order. */
+const SHADOWFAX_HL_CLIENT_CODE = defineString("SHADOWFAX_HL_CLIENT_CODE", {
+  default: "",
 });
 
 // Secrets — must be bound via runWith({ secrets: [...] }) on every function
-// that calls Shadowfax / server geocoding.
-const SHADOWFAX_TOKEN = defineSecret("SHADOWFAX_TOKEN");
-const GOOGLE_GEOCODING_KEY = defineSecret("GOOGLE_GEOCODING_KEY");
+// that calls Shadowfax.
 const SHADOWFAX_WEBHOOK_SECRET = defineSecret("SHADOWFAX_WEBHOOK_SECRET");
 // Shared with Laravel tangzo-admin-web (.env ADMIN_API_SECRET). Never expose to browser.
 const ADMIN_API_SECRET = defineSecret("ADMIN_API_SECRET");
+// Hyperlocal auth — either Token OR OAuth client_id + client_secret.
+const SHADOWFAX_HL_TOKEN = defineSecret("SHADOWFAX_HL_TOKEN");
+const SHADOWFAX_HL_CLIENT_ID = defineSecret("SHADOWFAX_HL_CLIENT_ID");
+const SHADOWFAX_HL_CLIENT_SECRET = defineSecret("SHADOWFAX_HL_CLIENT_SECRET");
+
+const HL_SECRETS = [
+  SHADOWFAX_HL_TOKEN,
+  SHADOWFAX_HL_CLIENT_ID,
+  SHADOWFAX_HL_CLIENT_SECRET,
+];
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function getShadowfaxCredentials() {
+function safeSecretValue(secretParam) {
   try {
-    return {
-      token: SHADOWFAX_TOKEN.value(),
-      baseUrl: SHADOWFAX_BASE_URL.value(),
-      geocodingKey: GOOGLE_GEOCODING_KEY.value(),
-      webhookSecret: SHADOWFAX_WEBHOOK_SECRET.value(),
-    };
-  } catch (error) {
-    console.error("[shadowfax] credentials unavailable:", error.message || error);
-    return {
-      token: null,
-      baseUrl: SHADOWFAX_BASE_URL.value(),
-      geocodingKey: null,
-      webhookSecret: null,
-    };
+    const v = secretParam.value();
+    if (v == null) return null;
+    const s = String(v).trim();
+    if (!s || s === "PENDING" || s === "UNSET") return null;
+    return s;
+  } catch (_) {
+    return null;
   }
+}
+
+/**
+ * Read secrets that are bound on the *current* function only.
+ * Never call SHADOWFAX_WEBHOOK_SECRET / ADMIN_API_SECRET here — those are only
+ * mounted on webhook / adminApi.
+ */
+function getShadowfaxCredentials() {
+  const hlBaseUrl = SHADOWFAX_HL_BASE_URL.value();
+  const hlClientCode = String(SHADOWFAX_HL_CLIENT_CODE.value() || "").trim();
+  return {
+    baseUrl: hlBaseUrl,
+    hlBaseUrl,
+    hlToken: safeSecretValue(SHADOWFAX_HL_TOKEN),
+    hlClientId: safeSecretValue(SHADOWFAX_HL_CLIENT_ID),
+    hlClientSecret: safeSecretValue(SHADOWFAX_HL_CLIENT_SECRET),
+    hlClientCode,
+    webhookSecret: null,
+  };
 }
 
 /** Same wake bump used when no own driver is free (keeps legacy retry behaviour). */
@@ -115,7 +140,7 @@ async function scheduleDispatchWake(orderRef, orderData, rejectedByDrivers) {
 exports.deliveryDispatch = functions
   .runWith({
     timeoutSeconds: 540,
-    secrets: [SHADOWFAX_TOKEN, GOOGLE_GEOCODING_KEY],
+    secrets: [...HL_SECRETS],
   })
   .firestore.document("restaurant_orders/{orderID}")
   .onWrite(async (change, context) => {
@@ -214,6 +239,37 @@ exports.deliveryDispatch = functions
     if (orderData.status === "Order Accepted" || orderData.status === "Driver Rejected") {
       const orderId = change.after.ref.id;
       console.log("Starting driver dispatch for order #" + orderId);
+
+      // Fresh restaurant accept → clear stale Shadowfax grace so we always
+      // search own drivers first on this accept cycle (not leftover grace).
+      const beforeStatus = beforeData && beforeData.status;
+      const isFreshAccept =
+        orderData.status === "Order Accepted" &&
+        beforeStatus &&
+        beforeStatus !== "Order Accepted" &&
+        beforeStatus !== "Driver Rejected" &&
+        beforeStatus !== "Driver Pending" &&
+        !orderData.deliveryPartner &&
+        !(orderData.shadowfax && orderData.shadowfax.awb);
+      if (isFreshAccept && orderData.shadowfax && orderData.shadowfax.graceStartedAt) {
+        console.log(
+          "Order #" + orderId + " fresh accept — clearing stale shadowfax graceStartedAt"
+        );
+        await change.after.ref.set(
+          {
+            shadowfax: {
+              ...(orderData.shadowfax || {}),
+              graceStartedAt: admin.firestore.FieldValue.delete(),
+              reason: admin.firestore.FieldValue.delete(),
+              failureReason: admin.firestore.FieldValue.delete(),
+            },
+            dispatchWakeCount: 0,
+          },
+          { merge: true }
+        );
+        // Re-entry via this write will run dispatch with clean grace.
+        return null;
+      }
 
       let rejectedByDrivers = Array.isArray(orderData.rejectedByDrivers)
         ? orderData.rejectedByDrivers.slice()
@@ -1184,26 +1240,20 @@ exports.shadowfaxWebhook = functions
 exports.shadowfaxRefreshStatus = functions
   .runWith({
     timeoutSeconds: 60,
-    secrets: [SHADOWFAX_TOKEN],
+    secrets: [...HL_SECRETS],
   })
   .https.onCall(async (data, context) => {
-    const handler = createRefreshStatusHandler({
-      baseUrl: SHADOWFAX_BASE_URL.value(),
-      token: SHADOWFAX_TOKEN.value(),
-    });
+    const handler = createRefreshStatusHandler(getShadowfaxCredentials);
     return handler(data, context);
   });
 
 exports.shadowfaxCancelOrder = functions
   .runWith({
     timeoutSeconds: 60,
-    secrets: [SHADOWFAX_TOKEN],
+    secrets: [...HL_SECRETS],
   })
   .https.onCall(async (data, context) => {
-    const handler = createCancelOrderHandler({
-      baseUrl: SHADOWFAX_BASE_URL.value(),
-      token: SHADOWFAX_TOKEN.value(),
-    });
+    const handler = createCancelOrderHandler(getShadowfaxCredentials);
     return handler(data, context);
   });
 
@@ -1215,7 +1265,7 @@ exports.shadowfaxCancelOrder = functions
 exports.shadowfaxRecoverPending = functions
   .runWith({
     timeoutSeconds: 300,
-    secrets: [SHADOWFAX_TOKEN, GOOGLE_GEOCODING_KEY],
+    secrets: [...HL_SECRETS],
   })
   .pubsub.schedule("every 5 minutes")
   .onRun(async () => {
@@ -1264,7 +1314,7 @@ const adminActions = createAdminActionHandlers(getShadowfaxCredentials);
 exports.shadowfaxRetry = functions
   .runWith({
     timeoutSeconds: 120,
-    secrets: [SHADOWFAX_TOKEN, GOOGLE_GEOCODING_KEY],
+    secrets: [...HL_SECRETS],
   })
   .https.onCall(adminActions.shadowfaxRetry);
 
@@ -1275,7 +1325,7 @@ exports.shadowfaxAssignOwnDriver = functions
 exports.shadowfaxCancelAndRefund = functions
   .runWith({
     timeoutSeconds: 120,
-    secrets: [SHADOWFAX_TOKEN],
+    secrets: [...HL_SECRETS],
   })
   .https.onCall(adminActions.shadowfaxCancelAndRefund);
 
@@ -1294,7 +1344,7 @@ exports.shadowfaxListOnlineDrivers = functions
 exports.shadowfaxAdminApi = functions
   .runWith({
     timeoutSeconds: 120,
-    secrets: [SHADOWFAX_TOKEN, GOOGLE_GEOCODING_KEY, ADMIN_API_SECRET],
+    secrets: [ADMIN_API_SECRET, ...HL_SECRETS],
   })
   .https.onRequest((req, res) => {
     const handler = createAdminHttpHandler({
