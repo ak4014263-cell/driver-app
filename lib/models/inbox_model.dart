@@ -1,4 +1,4 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:driver/utils/timestamp.dart';
 
 class InboxModel {
   String? senderId;
@@ -27,12 +27,12 @@ class InboxModel {
 
   factory InboxModel.fromJson(Map<String, dynamic> parsedJson) {
     return InboxModel(
-        senderId: parsedJson['senderId'] ?? '',
+        senderId: parsedJson['senderId'] ?? parsedJson['participantAId'] ?? '',
         lastMessage: parsedJson['lastMessage'],
         orderId: parsedJson['orderId'],
-        receiverId: parsedJson['receiverId'] ?? '',
+        receiverId: parsedJson['receiverId'] ?? parsedJson['participantBId'] ?? '',
         lastSenderId: parsedJson['lastSenderId'] ?? '',
-        createdAt: parsedJson['createdAt'] ?? Timestamp.now(),
+        createdAt: Timestamp.tryParse(parsedJson['createdAt'] ?? parsedJson['updatedAt']) ?? Timestamp.now(),
         chatType: parsedJson['chatType'] ?? '',
         lastMessageType: parsedJson['lastMessageType'],
         senderReceiverId: List<String>.from(parsedJson['sender_receiver_id'] ?? []),

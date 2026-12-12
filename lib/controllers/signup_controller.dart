@@ -1,16 +1,16 @@
 import 'dart:developer';
 import 'dart:io';
 
-import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:driver/utils/timestamp.dart';
 import 'package:driver/app/auth_screen/login_screen.dart';
 import 'package:driver/app/dash_board_screen/dash_board_screen.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/models/user_model.dart';
 import 'package:driver/models/zone_model.dart';
+import 'package:driver/services/auth_service_new.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 import 'package:driver/utils/notification_service.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -36,7 +36,6 @@ class SignupController extends GetxController {
 
   @override
   void onInit() {
-    // TODO: implement onInit
     getArgument();
     super.onInit();
   }
@@ -105,14 +104,16 @@ class SignupController extends GetxController {
         log("emailEditingController.value.text :::: ${emailEditingController.value.text}");
         log("passwordEditingController.value.text :::: ${passwordEditingController.value.text}");
 
-        final credential = await FirebaseAuth.instance.createUserWithEmailAndPassword(
+        final registeredUser = await AuthServiceNew().registerWithEmail(
           email: emailEditingController.value.text.trim().toLowerCase(),
           password: passwordEditingController.value.text.trim(),
+          firstName: firstNameEditingController.value.text.toString(),
+          lastName: lastNameEditingController.value.text.toString(),
+          phoneNumber: phoneNUmberEditingController.value.text.toString(),
+          countryCode: countryCodeEditingController.value.text,
         );
-        log("emailEditingController.value.text :::: ${emailEditingController.value.text}");
-        log("passwordEditingController.value.text :::: ${passwordEditingController.value.text} :: ${credential.user?.uid}");
-        if (credential.user != null) {
-          userModel.value.id = credential.user!.uid;
+        if (registeredUser.id != null && registeredUser.id!.isNotEmpty) {
+          userModel.value.id = registeredUser.id;
           userModel.value.firstName = firstNameEditingController.value.text.toString();
           userModel.value.lastName = lastNameEditingController.value.text.toString();
           userModel.value.email = emailEditingController.value.text.trim().toLowerCase();
@@ -140,16 +141,8 @@ class SignupController extends GetxController {
             },
           );
         }
-      } on FirebaseAuthException catch (e) {
-        if (e.code == 'weak-password') {
-          ShowToastDialog.showToast("The password provided is too weak.");
-        } else if (e.code == 'email-already-in-use') {
-          ShowToastDialog.showToast("The account already exists for that email.");
-        } else if (e.code == 'invalid-email') {
-          ShowToastDialog.showToast("Enter email is Invalid");
-        }
       } catch (e) {
-        ShowToastDialog.showToast(e.toString());
+        ShowToastDialog.showToast(e.toString().replaceFirst('Exception: ', ''));
       }
     }
 

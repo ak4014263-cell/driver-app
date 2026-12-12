@@ -2,12 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:developer';
 import 'dart:io';
-import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
 import 'package:driver/app/chat_screens/ChatVideoContainer.dart';
-import 'package:driver/constant/collection_name.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
-import 'package:driver/firebase_options.dart';
+import 'package:driver/services/api_config_driver.dart';
+import 'package:driver/services/api_service.dart';
+import 'package:driver/services/socket_service.dart';
+import 'package:driver/utils/timestamp.dart';
 import 'package:driver/models/cashfree_model.dart';
 import 'package:driver/models/conversation_model.dart';
 import 'package:driver/models/currency_model.dart';
@@ -39,7 +40,6 @@ import 'package:driver/models/payment_model/wallet_setting_model.dart';
 import 'package:driver/models/payment_model/xendit.dart';
 import 'package:driver/models/paymongo_model.dart';
 import 'package:driver/models/phonepe_model.dart';
-import 'package:driver/models/referral_model.dart';
 import 'package:driver/models/tax_model.dart';
 import 'package:driver/models/user_model.dart';
 import 'package:driver/models/vendor_model.dart';
@@ -50,86 +50,63 @@ import 'package:driver/models/zone_model.dart';
 import 'package:driver/services/audio_player_service.dart';
 import 'package:driver/services/settings_api.dart';
 import 'package:driver/themes/app_them_data.dart';
-import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:driver/utils/preferences.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 import 'package:video_compress/video_compress.dart';
-
-enum FirebaseEnv { defaultDb, staging }
-
-/// Change this to switch between default / staging
-const FirebaseEnv currentEnv = FirebaseEnv.defaultDb;
 
 class FireStoreUtils {
   FireStoreUtils._privateConstructor();
 
   static final FireStoreUtils instance = FireStoreUtils._privateConstructor();
 
-  static late FirebaseFirestore fireStore;
-
-  /// Initialize Firestore with a FirebaseApp and optional databaseId
-  void init(FirebaseApp app, {String? databaseId}) {
-    fireStore = FirebaseFirestore.instanceFor(app: app, databaseId: databaseId);
-  }
-
   static String getCurrentUid() {
-    return FirebaseAuth.instance.currentUser!.uid;
+    final storedUid = Preferences.getString(Preferences.userId);
+    if (storedUid.isNotEmpty) return storedUid;
+    return Constant.userModel?.id ?? '';
   }
 
   static Future<bool> isLogin() async {
-    bool isLogin = false;
-    if (FirebaseAuth.instance.currentUser != null) {
-      isLogin = await userExistOrNot(FirebaseAuth.instance.currentUser!.uid);
-    } else {
-      isLogin = false;
-    }
-    return isLogin;
+    return Preferences.getString(Preferences.accessToken).isNotEmpty;
   }
 
   static Future<bool> isMaintenanceMode() async {
-    bool isMaintenance = false;
-    await fireStore.collection(CollectionName.settings).doc('maintenance_mode_settings').get().then((value) async {
-      isMaintenance = value.data()?['driverApp'] == true;
-      log("isMaintenance :: $isMaintenance");
-    });
-    return isMaintenance;
+    try {
+      final res = await ApiService().get(ApiConfig.settings, needsAuth: false);
+      if (ApiService().isSuccess(res)) {
+        final data = ApiService().parseResponse(res);
+        final maint = data['maintenance_mode_settings'] ?? data['maintenanceModeSettings'];
+        if (maint is Map) return maint['driverApp'] == true;
+      }
+    } catch (e) {
+      log("isMaintenanceMode error: $e");
+    }
+    return false;
   }
 
   static Future<bool> userExistOrNot(String uid) async {
-    bool isExist = false;
-
-    await fireStore.collection(CollectionName.users).doc(uid).get().then(
-      (value) {
-        if (value.exists) {
-          isExist = true;
-        } else {
-          isExist = false;
-        }
-      },
-    ).catchError((error) {
-      log("Failed to check user exist: $error");
-      isExist = false;
-    });
-    return isExist;
+    try {
+      final res = await ApiService().get(ApiConfig.me);
+      return ApiService().isSuccess(res);
+    } catch (e) {
+      log("Failed to check user exist: $e");
+      return false;
+    }
   }
 
   static Future<UserModel?> getUserProfile(String uuid) async {
-    UserModel? userModel;
-    await fireStore.collection(CollectionName.users).doc(uuid).get().then((value) {
-      if (value.exists) {
-        userModel = UserModel.fromJson(value.data()!);
+    try {
+      final res = await ApiService().get(ApiConfig.me);
+      if (ApiService().isSuccess(res)) {
+        return UserModel.fromJson(ApiService().parseResponse(res));
       }
-    }).catchError((error) {
-      log("Failed to update user: $error");
-      userModel = null;
-    });
-    return userModel;
+    } catch (e) {
+      log("Failed to get user profile: $e");
+    }
+    return null;
   }
 
   static Future<bool?> updateUserWallet({required String amount, required String userId}) async {
@@ -137,7 +114,9 @@ class FireStoreUtils {
     await getUserProfile(userId).then((value) async {
       if (value != null) {
         UserModel userModel = value;
-        userModel.walletAmount = double.parse(userModel.walletAmount.toString()) + double.parse(amount);
+        final currentWallet = double.tryParse(userModel.walletAmount?.toString() ?? '0.0') ?? 0.0;
+        final delta = double.tryParse(amount) ?? 0.0;
+        userModel.walletAmount = currentWallet + delta;
         await FireStoreUtils.updateUser(userModel).then((value) {
           isAdded = value;
         });
@@ -147,33 +126,34 @@ class FireStoreUtils {
   }
 
   static Future<bool> updateUser(UserModel userModel) async {
-    bool isUpdate = false;
-    await fireStore.collection(CollectionName.users).doc(userModel.id).set(userModel.toJson()).whenComplete(() {
-      if (userModel.role == Constant.userRoleDriver) {
-        Constant.userModel = userModel;
+    try {
+      final api = ApiService();
+      final res = await api.patch(ApiConfig.userMe, userModel.toUpdateMeJson());
+      if (api.isSuccess(res)) {
+        if (userModel.role == Constant.userRoleDriver) {
+          Constant.userModel = userModel;
+        }
+        return true;
       }
-      isUpdate = true;
-    }).catchError((error) {
+    } catch (error) {
       log("Failed to update user: $error");
-      isUpdate = false;
-    });
-    return isUpdate;
+    }
+    return false;
   }
 
-  /// Avoid full-document set() on every splash when FCM token is unchanged.
+  /// Update FCM token via REST API.
   static Future<void> updateFcmTokenIfChanged({
     required String userId,
     required String? token,
   }) async {
     if (userId.isEmpty || token == null || token.isEmpty) return;
     try {
-      final ref = fireStore.collection(CollectionName.users).doc(userId);
-      final snap = await ref.get();
-      if (!snap.exists) return;
-      final current = snap.data()?['fcmToken']?.toString();
-      if (current == token) return;
-      await ref.update({'fcmToken': token});
-      if (Constant.userModel?.id == userId) {
+      if (Constant.userModel?.id == userId && Constant.userModel?.fcmToken == token) {
+        return;
+      }
+      final api = ApiService();
+      final res = await api.patch(ApiConfig.userMe, {'fcmToken': token});
+      if (api.isSuccess(res) && Constant.userModel?.id == userId) {
         Constant.userModel!.fcmToken = token;
       }
     } catch (e) {
@@ -183,40 +163,59 @@ class FireStoreUtils {
 
   static Future<List<OnBoardingModel>> getOnBoardingList() async {
     List<OnBoardingModel> onBoardingModel = [];
-    await fireStore.collection(CollectionName.onBoarding).where("type", isEqualTo: "driverApp").get().then((value) {
-      for (var element in value.docs) {
-        OnBoardingModel documentModel = OnBoardingModel.fromJson(element.data());
-        onBoardingModel.add(documentModel);
+    try {
+      final api = ApiService();
+      final res = await api.get('/catalog/on-boarding', queryParams: {'audience': 'driver'}, needsAuth: false);
+      if (api.isSuccess(res)) {
+        final decoded = jsonDecode(res.body);
+        final List<dynamic> list = decoded is List ? decoded : (decoded is Map && decoded['data'] is List ? decoded['data'] : []);
+        for (var element in list) {
+          if (element is Map<String, dynamic>) {
+            onBoardingModel.add(OnBoardingModel.fromJson(element));
+          }
+        }
       }
-    }).catchError((error) {
+    } catch (error) {
       log(error.toString());
-    });
+    }
     return onBoardingModel;
   }
 
   static Future<List<VendorModel>> getVendors() async {
-    List<VendorModel> giftCardModelList = [];
-    QuerySnapshot<Map<String, dynamic>> currencyQuery = await fireStore.collection(CollectionName.vendors).where("zoneId", isEqualTo: Constant.selectedZone!.id.toString()).get();
-    await Future.forEach(currencyQuery.docs, (QueryDocumentSnapshot<Map<String, dynamic>> document) {
-      try {
-        log(document.data().toString());
-        giftCardModelList.add(VendorModel.fromJson(document.data()));
-      } catch (e) {
-        debugPrint('FireStoreUtils.get Currency Parse error $e');
+    List<VendorModel> vendorList = [];
+    try {
+      final api = ApiService();
+      final res = await api.get(
+        ApiConfig.vendors,
+        queryParams: {
+          if (Constant.selectedZone?.id != null) 'zoneId': Constant.selectedZone!.id.toString(),
+        },
+        needsAuth: false,
+      );
+      if (api.isSuccess(res)) {
+        final decoded = jsonDecode(res.body);
+        final List<dynamic> list = decoded is List ? decoded : (decoded is Map && decoded['vendors'] is List ? decoded['vendors'] : (decoded is Map && decoded['data'] is List ? decoded['data'] : []));
+        for (var element in list) {
+          if (element is Map<String, dynamic>) {
+            vendorList.add(VendorModel.fromJson(element));
+          }
+        }
       }
-    });
-    return giftCardModelList;
+    } catch (e) {
+      debugPrint('FireStoreUtils.getVendors error $e');
+    }
+    return vendorList;
   }
 
   static Future<bool?> setWalletTransaction(WalletTransactionModel walletTransactionModel) async {
-    bool isAdded = false;
-    await fireStore.collection(CollectionName.wallet).doc(walletTransactionModel.id).set(walletTransactionModel.toJson()).then((value) {
-      isAdded = true;
-    }).catchError((error) {
-      log("Failed to update user: $error");
-      isAdded = false;
-    });
-    return isAdded;
+    try {
+      final api = ApiService();
+      final res = await api.post('${ApiConfig.wallet}/transactions', walletTransactionModel.toJson());
+      return api.isSuccess(res);
+    } catch (error) {
+      log("Failed to setWalletTransaction: $error");
+      return false;
+    }
   }
 
   static Future<void> getSettings() async {
@@ -268,28 +267,20 @@ class FireStoreUtils {
 
   static Future<Map<String, Map<String, dynamic>?>>
       _fetchDriverSettingsDocs() async {
-    const ids = [
-      'globalSettings',
-      'googleMapKey',
-      'notification_setting',
-      'RestaurantNearBy',
-      'privacyPolicy',
-      'termsAndConditions',
-      'Version',
-      'referral_amount',
-      'emailSetting',
-      'placeHolderImage',
-      'document_verification_settings',
-      'DriverNearBy',
-      'driverCashbackOffer',
-      'localisationSettings',
-    ];
-    final snaps = await Future.wait(
-      ids.map((id) => fireStore.collection(CollectionName.settings).doc(id).get()),
-    );
     final docs = <String, Map<String, dynamic>?>{};
-    for (var i = 0; i < ids.length; i++) {
-      docs[ids[i]] = snaps[i].data();
+    try {
+      final api = ApiService();
+      final res = await api.get(ApiConfig.settings, needsAuth: false);
+      if (api.isSuccess(res)) {
+        final data = api.parseResponse(res);
+        data.forEach((key, value) {
+          if (value is Map<String, dynamic>) {
+            docs[key] = value;
+          }
+        });
+      }
+    } catch (e) {
+      log('_fetchDriverSettingsDocs error: $e');
     }
     return docs;
   }
@@ -346,9 +337,9 @@ class FireStoreUtils {
     final driverNear = docs['DriverNearBy'];
     if (driverNear != null) {
       Constant.minimumDepositToRideAccept =
-          driverNear['minimumDepositToRideAccept'];
+          (driverNear['minimumDepositToRideAccept'] ?? '0.0').toString();
       Constant.minimumAmountToWithdrawal =
-          driverNear['minimumAmountToWithdrawal'];
+          (driverNear['minimumAmountToWithdrawal'] ?? '0.0').toString();
       Constant.driverLocationUpdate = driverNear['driverLocationUpdate'];
       Constant.singleOrderReceive = driverNear['singleOrderReceive'];
       Constant.selectedMapType = driverNear['selectedMapType'];
@@ -371,246 +362,319 @@ class FireStoreUtils {
   static void ensureDriverLiveSettingsAttached() {
     if (_driverLiveSettingsAttached) return;
     _driverLiveSettingsAttached = true;
-    fireStore
-        .collection(CollectionName.settings)
-        .doc("driverCashbackOffer")
-        .snapshots()
-        .listen((event) {
-      if (event.exists) {
-        Constant.isDriverCashbackActive = event.data()?['isEnable'] ?? false;
+    SocketService().on('settings:updated', (data) {
+      if (data is Map && data['driverCashbackOffer'] is Map) {
+        Constant.isDriverCashbackActive = data['driverCashbackOffer']['isEnable'] ?? false;
       }
     });
   }
 
   static Future<List<ZoneModel>?> getZone() async {
-    List<ZoneModel> airPortList = [];
-    await fireStore.collection(CollectionName.zone).where('publish', isEqualTo: true).get().then((value) {
-      for (var element in value.docs) {
-        ZoneModel ariPortModel = ZoneModel.fromJson(element.data());
-        airPortList.add(ariPortModel);
+    List<ZoneModel> zoneList = [];
+    try {
+      final api = ApiService();
+      final res = await api.get(ApiConfig.zones, needsAuth: false);
+      if (api.isSuccess(res)) {
+        final decoded = jsonDecode(res.body);
+        final List<dynamic> list = decoded is List ? decoded : (decoded is Map && decoded['zones'] is List ? decoded['zones'] : (decoded is Map && decoded['data'] is List ? decoded['data'] : []));
+        for (var element in list) {
+          if (element is Map<String, dynamic>) {
+            zoneList.add(ZoneModel.fromJson(element));
+          }
+        }
       }
-    }).catchError((error) {
+    } catch (error) {
       log(error.toString());
-    });
-    return airPortList;
+    }
+    return zoneList;
   }
 
   static Future<List<WalletTransactionModel>?> getWalletTransaction() async {
     List<WalletTransactionModel> walletTransactionList = [];
-    await fireStore.collection(CollectionName.wallet).where('user_id', isEqualTo: FireStoreUtils.getCurrentUid()).orderBy('date', descending: true).get().then((value) {
-      for (var element in value.docs) {
-        WalletTransactionModel walletTransactionModel = WalletTransactionModel.fromJson(element.data());
-        walletTransactionList.add(walletTransactionModel);
+    try {
+      final api = ApiService();
+      final res = await api.get(ApiConfig.wallet);
+      if (api.isSuccess(res)) {
+        final decoded = jsonDecode(res.body);
+        final List<dynamic> list = decoded is List
+            ? decoded
+            : (decoded is Map && decoded['items'] is List
+                ? decoded['items']
+                : (decoded is Map && decoded['transactions'] is List
+                    ? decoded['transactions']
+                    : (decoded is Map && decoded['data'] is List ? decoded['data'] : [])));
+        for (var element in list) {
+          if (element is Map<String, dynamic>) {
+            walletTransactionList.add(WalletTransactionModel.fromJson(element));
+          }
+        }
       }
-    }).catchError((error) {
+    } catch (error) {
       log(error.toString());
-    });
+    }
     return walletTransactionList;
   }
 
   static Future getPaymentSettingsData() async {
-    await fireStore.collection(CollectionName.settings).doc("payFastSettings").get().then((value) async {
-      if (value.exists) {
-        PayFastModel payFastModel = PayFastModel.fromJson(value.data()!);
-        await Preferences.setString(Preferences.payFastSettings, jsonEncode(payFastModel.toJson()));
-      }
-    });
-    await fireStore.collection(CollectionName.settings).doc("MercadoPago").get().then((value) async {
-      if (value.exists) {
-        MercadoPagoModel mercadoPagoModel = MercadoPagoModel.fromJson(value.data()!);
-        await Preferences.setString(Preferences.mercadoPago, jsonEncode(mercadoPagoModel.toJson()));
-      }
-    });
-    await fireStore.collection(CollectionName.settings).doc("paypalSettings").get().then((value) async {
-      if (value.exists) {
-        PayPalModel payPalModel = PayPalModel.fromJson(value.data()!);
-        await Preferences.setString(Preferences.paypalSettings, jsonEncode(payPalModel.toJson()));
-      }
-    });
-    await fireStore.collection(CollectionName.settings).doc("stripeSettings").get().then((value) async {
-      if (value.exists) {
-        StripeModel stripeModel = StripeModel.fromJson(value.data()!);
-        await Preferences.setString(Preferences.stripeSettings, jsonEncode(stripeModel.toJson()));
-      }
-    });
-    await fireStore.collection(CollectionName.settings).doc("flutterWave").get().then((value) async {
-      if (value.exists) {
-        FlutterWaveModel flutterWaveModel = FlutterWaveModel.fromJson(value.data()!);
-        await Preferences.setString(Preferences.flutterWave, jsonEncode(flutterWaveModel.toJson()));
-      }
-    });
-    await fireStore.collection(CollectionName.settings).doc("payStack").get().then((value) async {
-      if (value.exists) {
-        PayStackModel payStackModel = PayStackModel.fromJson(value.data()!);
-        await Preferences.setString(Preferences.payStack, jsonEncode(payStackModel.toJson()));
-      }
-    });
-    await fireStore.collection(CollectionName.settings).doc("PaytmSettings").get().then((value) async {
-      if (value.exists) {
-        PaytmModel paytmModel = PaytmModel.fromJson(value.data()!);
-        await Preferences.setString(Preferences.paytmSettings, jsonEncode(paytmModel.toJson()));
-      }
-    });
-    await fireStore.collection(CollectionName.settings).doc("walletSettings").get().then((value) async {
-      if (value.exists) {
-        WalletSettingModel walletSettingModel = WalletSettingModel.fromJson(value.data()!);
-        await Preferences.setString(Preferences.walletSettings, jsonEncode(walletSettingModel.toJson()));
-      }
-    });
-    await fireStore.collection(CollectionName.settings).doc("razorpaySettings").get().then((value) async {
-      if (value.exists) {
-        RazorPayModel razorPayModel = RazorPayModel.fromJson(value.data()!);
-        await Preferences.setString(Preferences.razorpaySettings, jsonEncode(razorPayModel.toJson()));
-      }
-    });
-    await fireStore.collection(CollectionName.settings).doc("CODSettings").get().then((value) async {
-      if (value.exists) {
-        CodSettingModel codSettingModel = CodSettingModel.fromJson(value.data()!);
-        await Preferences.setString(Preferences.codSettings, jsonEncode(codSettingModel.toJson()));
-      }
-    });
+    try {
+      final api = ApiService();
+      final res = await api.get(ApiConfig.settings, needsAuth: false);
+      if (!api.isSuccess(res)) return;
+      final data = api.parseResponse(res);
 
-    await fireStore.collection(CollectionName.settings).doc("midtrans_settings").get().then((value) async {
-      if (value.exists) {
-        MidTrans midTrans = MidTrans.fromJson(value.data()!);
-        await Preferences.setString(Preferences.midTransSettings, jsonEncode(midTrans.toJson()));
+      Future<void> saveIfPresent(String key, String prefKey, dynamic Function(Map<String, dynamic>) fromJson) async {
+        final raw = data[key];
+        if (raw is Map<String, dynamic>) {
+          final model = fromJson(raw);
+          await Preferences.setString(prefKey, jsonEncode((model as dynamic).toJson()));
+        }
       }
-    });
 
-    await fireStore.collection(CollectionName.settings).doc("orange_money_settings").get().then((value) async {
-      if (value.exists) {
-        OrangeMoney orangeMoney = OrangeMoney.fromJson(value.data()!);
-        await Preferences.setString(Preferences.orangeMoneySettings, jsonEncode(orangeMoney.toJson()));
-      }
-    });
-    log("PhonePay ::::11");
-    await fireStore.collection(CollectionName.settings).doc("xendit_settings").get().then((value) async {
-      if (value.exists) {
-        Xendit xendit = Xendit.fromJson(value.data()!);
-        await Preferences.setString(Preferences.xenditSettings, jsonEncode(xendit.toJson()));
-      }
-    });
-
-    await fireStore.collection(CollectionName.settings).doc("mtnMomo_settings").get().then((value) async {
-      if (value.exists) {
-        MtnMomo mtnMomo = MtnMomo.fromJson(value.data()!);
-        await Preferences.setString(Preferences.mtnMomoSettings, jsonEncode(mtnMomo.toJson()));
-      }
-    });
-    await fireStore.collection(CollectionName.settings).doc("phonepay_settings").get().then((value) async {
-      if (value.exists) {
-        PhonePe phonePe = PhonePe.fromJson(value.data()!);
-        await Preferences.setString(Preferences.phonePaySettings, jsonEncode(phonePe.toJson()));
-      }
-    });
-
-    await fireStore.collection(CollectionName.settings).doc("foloosi_settings").get().then((value) async {
-      if (value.exists) {
-        Foloosi foloosi = Foloosi.fromJson(value.data()!);
-        await Preferences.setString(Preferences.foloosiSettings, jsonEncode(foloosi.toJson()));
-      }
-    });
-    await fireStore.collection(CollectionName.settings).doc("cashfree_settings").get().then((value) async {
-      if (value.exists) {
-        Cashfree cashfree = Cashfree.fromJson(value.data()!);
-        await Preferences.setString(Preferences.cashFreeSettings, jsonEncode(cashfree.toJson()));
-      }
-    });
-    await fireStore.collection(CollectionName.settings).doc("paymongo_settings").get().then((value) async {
-      if (value.exists) {
-        PayMongo payMongo = PayMongo.fromJson(value.data()!);
-        await Preferences.setString(Preferences.payMongoSettings, jsonEncode(payMongo.toJson()));
-      }
-    });
-    await fireStore.collection(CollectionName.settings).doc("instamojo_settings").get().then((value) async {
-      if (value.exists) {
-        Instamojo instamojo = Instamojo.fromJson(value.data()!);
-        await Preferences.setString(Preferences.instamojoSettings, jsonEncode(instamojo.toJson()));
-      }
-    });
+      await saveIfPresent('payFastSettings', Preferences.payFastSettings, PayFastModel.fromJson);
+      await saveIfPresent('MercadoPago', Preferences.mercadoPago, MercadoPagoModel.fromJson);
+      await saveIfPresent('paypalSettings', Preferences.paypalSettings, PayPalModel.fromJson);
+      await saveIfPresent('stripeSettings', Preferences.stripeSettings, StripeModel.fromJson);
+      await saveIfPresent('flutterWave', Preferences.flutterWave, FlutterWaveModel.fromJson);
+      await saveIfPresent('payStack', Preferences.payStack, PayStackModel.fromJson);
+      await saveIfPresent('PaytmSettings', Preferences.paytmSettings, PaytmModel.fromJson);
+      await saveIfPresent('walletSettings', Preferences.walletSettings, WalletSettingModel.fromJson);
+      await saveIfPresent('razorpaySettings', Preferences.razorpaySettings, RazorPayModel.fromJson);
+      await saveIfPresent('CODSettings', Preferences.codSettings, CodSettingModel.fromJson);
+      await saveIfPresent('midtrans_settings', Preferences.midTransSettings, MidTrans.fromJson);
+      await saveIfPresent('orange_money_settings', Preferences.orangeMoneySettings, OrangeMoney.fromJson);
+      await saveIfPresent('xendit_settings', Preferences.xenditSettings, Xendit.fromJson);
+      await saveIfPresent('mtnMomo_settings', Preferences.mtnMomoSettings, MtnMomo.fromJson);
+      await saveIfPresent('phonepay_settings', Preferences.phonePaySettings, PhonePe.fromJson);
+      await saveIfPresent('foloosi_settings', Preferences.foloosiSettings, Foloosi.fromJson);
+      await saveIfPresent('cashfree_settings', Preferences.cashFreeSettings, Cashfree.fromJson);
+      await saveIfPresent('paymongo_settings', Preferences.payMongoSettings, PayMongo.fromJson);
+      await saveIfPresent('instamojo_settings', Preferences.instamojoSettings, Instamojo.fromJson);
+    } catch (e) {
+      log('getPaymentSettingsData error: $e');
+    }
   }
 
   static Future<VendorModel?> getVendorById(String vendorId) async {
-    VendorModel? vendorModel;
     try {
-      await fireStore.collection(CollectionName.vendors).doc(vendorId).get().then((value) {
-        if (value.exists) {
-          vendorModel = VendorModel.fromJson(value.data()!);
-        }
-      });
+      final api = ApiService();
+      final res = await api.get(ApiConfig.vendorDetail(vendorId), needsAuth: false);
+      if (api.isSuccess(res)) {
+        return VendorModel.fromJson(api.parseResponse(res));
+      }
     } catch (e, s) {
-      log('FireStoreUtils.firebaseCreateNewUser $e $s');
-      return null;
+      log('FireStoreUtils.getVendorById $e $s');
     }
-    return vendorModel;
+    return null;
   }
 
   static Future<OrderModel?> getOrderById(String orderId) async {
-    OrderModel? orderModel;
     try {
-      await fireStore.collection(CollectionName.restaurantOrders).doc(orderId).get().then((value) {
-        if (value.exists) {
-          orderModel = OrderModel.fromJson(value.data()!);
-        }
-      });
+      final api = ApiService();
+      final res = await api.get(ApiConfig.orderDetail(orderId));
+      if (api.isSuccess(res)) {
+        return OrderModel.fromJson(api.parseResponse(res));
+      }
     } catch (e, s) {
-      log('FireStoreUtils.firebaseCreateNewUser $e $s');
-      return null;
+      log('FireStoreUtils.getOrderById $e $s');
     }
-    return orderModel;
+    return null;
   }
 
   static Future<DeliveryCharge?> getDeliveryCharge() async {
-    DeliveryCharge? deliveryCharge;
     try {
-      await fireStore.collection(CollectionName.settings).doc("DeliveryCharge").get().then((value) {
-        if (value.exists) {
-          deliveryCharge = DeliveryCharge.fromJson(value.data()!);
+      final api = ApiService();
+      final res = await api.get(ApiConfig.settings, needsAuth: false);
+      if (api.isSuccess(res)) {
+        final data = api.parseResponse(res);
+        final dc = data['DeliveryCharge'];
+        if (dc is Map<String, dynamic>) {
+          return DeliveryCharge.fromJson(dc);
         }
-      });
+      }
     } catch (e, s) {
-      log('FireStoreUtils.firebaseCreateNewUser $e $s');
-      return null;
+      log('FireStoreUtils.getDeliveryCharge $e $s');
     }
-    return deliveryCharge;
+    return null;
   }
 
   static Future<List<TaxModel>?> getTaxList() async {
     List<TaxModel> taxList = [];
-    List<Placemark> placeMarks = await placemarkFromCoordinates(Constant.selectedLocation.location!.latitude!, Constant.selectedLocation.location!.longitude!);
-    await fireStore.collection(CollectionName.tax).where('country', isEqualTo: placeMarks.first.country).where('enable', isEqualTo: true).get().then((value) {
-      for (var element in value.docs) {
-        TaxModel taxModel = TaxModel.fromJson(element.data());
-        taxList.add(taxModel);
+    try {
+      List<Placemark> placeMarks = await placemarkFromCoordinates(Constant.selectedLocation.location!.latitude!, Constant.selectedLocation.location!.longitude!);
+      final api = ApiService();
+      final res = await api.get(
+        ApiConfig.taxes,
+        queryParams: {
+          if (placeMarks.isNotEmpty && placeMarks.first.country != null) 'country': placeMarks.first.country!,
+        },
+        needsAuth: false,
+      );
+      if (api.isSuccess(res)) {
+        final decoded = jsonDecode(res.body);
+        final List<dynamic> list = decoded is List ? decoded : (decoded is Map && decoded['taxes'] is List ? decoded['taxes'] : (decoded is Map && decoded['data'] is List ? decoded['data'] : []));
+        for (var element in list) {
+          if (element is Map<String, dynamic>) {
+            taxList.add(TaxModel.fromJson(element));
+          }
+        }
       }
-    }).catchError((error) {
+    } catch (error) {
       log(error.toString());
-    });
-
+    }
     return taxList;
   }
 
   static Future<bool?> setOrder(OrderModel orderModel) async {
-    bool isAdded = false;
-    await fireStore.collection(CollectionName.restaurantOrders).doc(orderModel.id).set(orderModel.toJson()).then((value) {
-      isAdded = true;
-    }).catchError((error) {
-      log("Failed to update user: $error");
-      isAdded = false;
-    });
-    return isAdded;
+    try {
+      final api = ApiService();
+      final res = await api.put(ApiConfig.orderDetail(orderModel.id ?? ''), orderModel.toJson());
+      return api.isSuccess(res);
+    } catch (error) {
+      log("Failed to setOrder: $error");
+      return false;
+    }
+  }
+
+  static Future<List<OrderModel>> getDriverOffers() async {
+    final List<OrderModel> offers = [];
+    try {
+      final api = ApiService();
+      final res = await api.get(ApiConfig.driverOffers);
+      if (api.isSuccess(res) && res.body.isNotEmpty) {
+        final decoded = jsonDecode(res.body);
+        final List<dynamic> list = decoded is List
+            ? decoded
+            : (decoded is Map && decoded['offers'] is List
+                ? decoded['offers']
+                : (decoded is Map && decoded['data'] is List ? decoded['data'] : []));
+        for (final element in list) {
+          if (element is Map<String, dynamic>) {
+            final orderRaw = element['order'];
+            if (orderRaw is Map<String, dynamic>) {
+              final order = OrderModel.fromJson(orderRaw);
+              order.offerId = element['id']?.toString();
+              offers.add(order);
+            }
+          }
+        }
+      }
+    } catch (error) {
+      log("Failed to getDriverOffers: $error");
+    }
+    return offers;
+  }
+
+  static Future<List<OrderModel>> getDriverActiveOrders() async {
+    final List<OrderModel> orders = [];
+    try {
+      final api = ApiService();
+      final res = await api.get(ApiConfig.driverActiveOrders);
+      if (api.isSuccess(res) && res.body.isNotEmpty) {
+        final decoded = jsonDecode(res.body);
+        final List<dynamic> list = decoded is List
+            ? decoded
+            : (decoded is Map && decoded['orders'] is List
+                ? decoded['orders']
+                : (decoded is Map && decoded['data'] is List ? decoded['data'] : []));
+        for (final element in list) {
+          if (element is Map<String, dynamic>) {
+            orders.add(OrderModel.fromJson(element));
+          }
+        }
+      }
+    } catch (error) {
+      log("Failed to getDriverActiveOrders: $error");
+    }
+    return orders;
+  }
+
+  static Future<String?> resolveOfferIdForOrder(String orderId) async {
+    if (orderId.isEmpty) return null;
+    final offers = await getDriverOffers();
+    for (final offer in offers) {
+      if (offer.id == orderId && offer.offerId != null && offer.offerId!.isNotEmpty) {
+        return offer.offerId;
+      }
+    }
+    return null;
+  }
+
+  static Future<bool> acceptDriverOffer(String offerId) async {
+    if (offerId.isEmpty) return false;
+    try {
+      final api = ApiService();
+      final res = await api.post(ApiConfig.driverAcceptOffer(offerId), {});
+      return api.isSuccess(res);
+    } catch (error) {
+      log("Failed to acceptDriverOffer: $error");
+      return false;
+    }
+  }
+
+  static Future<bool> rejectDriverOffer(String offerId) async {
+    if (offerId.isEmpty) return false;
+    try {
+      final api = ApiService();
+      final res = await api.post(ApiConfig.driverRejectOffer(offerId), {});
+      return api.isSuccess(res);
+    } catch (error) {
+      log("Failed to rejectDriverOffer: $error");
+      return false;
+    }
+  }
+
+  static Future<bool> reachedRestaurant(String orderId) async {
+    if (orderId.isEmpty) return false;
+    try {
+      final api = ApiService();
+      final res = await api.post(ApiConfig.orderReached(orderId), {});
+      return api.isSuccess(res);
+    } catch (error) {
+      log("Failed to reachedRestaurant: $error");
+      return false;
+    }
+  }
+
+  static Future<bool> pickupOrder(String orderId) async {
+    if (orderId.isEmpty) return false;
+    try {
+      final api = ApiService();
+      final res = await api.post(ApiConfig.orderPickup(orderId), {});
+      return api.isSuccess(res);
+    } catch (error) {
+      log("Failed to pickupOrder: $error");
+      return false;
+    }
+  }
+
+  static Future<bool> deliverOrder(String orderId) async {
+    if (orderId.isEmpty) return false;
+    try {
+      final api = ApiService();
+      final res = await api.post(ApiConfig.orderDeliver(orderId), {});
+      return api.isSuccess(res);
+    } catch (error) {
+      log("Failed to deliverOrder: $error");
+      return false;
+    }
   }
 
   static Future<EmailTemplateModel?> getEmailTemplates(String type) async {
-    EmailTemplateModel? emailTemplateModel;
-    await fireStore.collection(CollectionName.emailTemplates).where('type', isEqualTo: type).get().then((value) {
-      print("------>");
-      if (value.docs.isNotEmpty) {
-        print(value.docs.first.data());
-        emailTemplateModel = EmailTemplateModel.fromJson(value.docs.first.data());
+    try {
+      final api = ApiService();
+      final res = await api.get('/catalog/email-templates', queryParams: {'type': type}, needsAuth: false);
+      if (api.isSuccess(res) && res.body.isNotEmpty) {
+        final decoded = jsonDecode(res.body);
+        if (decoded is List && decoded.isNotEmpty && decoded.first is Map<String, dynamic>) {
+          return EmailTemplateModel.fromJson(decoded.first);
+        } else if (decoded is Map<String, dynamic> && decoded.isNotEmpty) {
+          return EmailTemplateModel.fromJson(decoded);
+        }
       }
-    });
-    return emailTemplateModel;
+    } catch (e) {
+      log('getEmailTemplates error: $e');
+    }
+    return null;
   }
 
   // static Future<void> updateWallateAmount(OrderModel orderModel) async {
@@ -793,20 +857,22 @@ class FireStoreUtils {
     double packagingCharge = 0.0;
 
     /// ---------------- SUBTOTAL ----------------
-    for (var element in orderModel.products!) {
-      final double price = (double.parse(element.discountPrice.toString()) > 0) ? double.parse(element.discountPrice.toString()) : double.parse(element.price.toString());
+    for (var element in orderModel.products ?? []) {
+      final double discountPrice = double.tryParse(element.discountPrice?.toString() ?? '0') ?? 0.0;
+      final double basePrice = double.tryParse(element.price?.toString() ?? '0') ?? 0.0;
+      final double price = discountPrice > 0 ? discountPrice : basePrice;
 
-      final double qty = double.parse(element.quantity.toString());
-      final double extras = double.parse(element.extrasPrice.toString());
+      final double qty = double.tryParse(element.quantity?.toString() ?? '0') ?? 0.0;
+      final double extras = double.tryParse(element.extrasPrice?.toString() ?? '0') ?? 0.0;
 
       subTotal += (price * qty) + (extras * qty);
     }
 
     /// ---------------- DISCOUNTS ----------------
-    couponAmount = double.parse(orderModel.discount.toString());
+    couponAmount = double.tryParse(orderModel.discount?.toString() ?? '0') ?? 0.0;
 
     if (orderModel.specialDiscount != null && orderModel.specialDiscount!['special_discount'] != null) {
-      specialDiscountAmount = double.parse(orderModel.specialDiscount!['special_discount'].toString());
+      specialDiscountAmount = double.tryParse(orderModel.specialDiscount!['special_discount'].toString()) ?? 0.0;
     }
 
     final double totalDiscount = couponAmount + specialDiscountAmount;
@@ -819,17 +885,19 @@ class FireStoreUtils {
 
     /// ---------------- PRODUCT TAX (AFTER DISCOUNT) ----------------
     if (orderModel.taxScope == "product") {
-      for (var element in orderModel.products!) {
-        final double price = (double.parse(element.discountPrice.toString()) > 0) ? double.parse(element.discountPrice.toString()) : double.parse(element.price.toString());
+      for (var element in orderModel.products ?? []) {
+        final double discountPrice = double.tryParse(element.discountPrice?.toString() ?? '0') ?? 0.0;
+        final double basePrice = double.tryParse(element.price?.toString() ?? '0') ?? 0.0;
+        final double price = discountPrice > 0 ? discountPrice : basePrice;
 
-        final double qty = double.parse(element.quantity.toString());
-        final double extras = double.parse(element.extrasPrice.toString());
+        final double qty = double.tryParse(element.quantity?.toString() ?? '0') ?? 0.0;
+        final double extras = double.tryParse(element.extrasPrice?.toString() ?? '0') ?? 0.0;
 
         final double itemAmount = (price * qty) + (extras * qty);
 
         final double discountedItemAmount = itemAmount - (itemAmount * discountRatio);
 
-        for (var taxElement in element.taxSetting!) {
+        for (var taxElement in element.taxSetting ?? []) {
           if (taxElement.type == "fix") {
             productTaxAmount += Constant.calculateTax(
               amount: discountedItemAmount.toString(),
@@ -949,205 +1017,183 @@ class FireStoreUtils {
   }
 
   static Future<void> sendTopUpMail({required String amount, required String paymentMethod, required String tractionId}) async {
-    EmailTemplateModel? emailTemplateModel = await FireStoreUtils.getEmailTemplates(Constant.walletTopup);
+    try {
+      EmailTemplateModel? emailTemplateModel = await FireStoreUtils.getEmailTemplates(Constant.walletTopup);
+      if (emailTemplateModel == null || Constant.userModel == null) return;
 
-    String newString = emailTemplateModel!.message.toString();
-    newString = newString.replaceAll("{username}", Constant.userModel!.firstName.toString() + Constant.userModel!.lastName.toString());
-    newString = newString.replaceAll("{date}", DateFormat('yyyy-MM-dd').format(Timestamp.now().toDate()));
-    newString = newString.replaceAll("{amount}", Constant.amountShow(amount: amount));
-    newString = newString.replaceAll("{paymentmethod}", paymentMethod.toString());
-    newString = newString.replaceAll("{transactionid}", tractionId.toString());
-    newString = newString.replaceAll("{newwalletbalance}.", Constant.amountShow(amount: Constant.userModel!.walletAmount.toString()));
-    await Constant.sendMail(subject: emailTemplateModel.subject, isAdmin: emailTemplateModel.isSendToAdmin, body: newString, recipients: [Constant.userModel!.email]);
+      String newString = (emailTemplateModel.message ?? '').toString();
+      newString = newString.replaceAll("{username}", "${Constant.userModel?.firstName ?? ''} ${Constant.userModel?.lastName ?? ''}".trim());
+      newString = newString.replaceAll("{date}", DateFormat('yyyy-MM-dd').format(Timestamp.now().toDate()));
+      newString = newString.replaceAll("{amount}", Constant.amountShow(amount: amount));
+      newString = newString.replaceAll("{paymentmethod}", paymentMethod.toString());
+      newString = newString.replaceAll("{transactionid}", tractionId.toString());
+      newString = newString.replaceAll("{newwalletbalance}.", Constant.amountShow(amount: "${Constant.userModel?.walletAmount ?? 0.0}"));
+      await Constant.sendMail(subject: emailTemplateModel.subject, isAdmin: emailTemplateModel.isSendToAdmin, body: newString, recipients: [Constant.userModel?.email]);
+    } catch (e) {
+      log('sendTopUpMail error: $e');
+    }
   }
 
   static Future<List> getVendorCuisines(String id) async {
     List tagList = [];
-    List prodTagList = [];
-    QuerySnapshot<Map<String, dynamic>> productsQuery = await fireStore.collection(CollectionName.vendorProducts).where('vendorID', isEqualTo: id).get();
-    await Future.forEach(productsQuery.docs, (QueryDocumentSnapshot<Map<String, dynamic>> document) {
-      if (document.data().containsKey("categoryID") && document.data()['categoryID'].toString().isNotEmpty) {
-        prodTagList.add(document.data()['categoryID']);
+    if (id.isEmpty) return tagList;
+    try {
+      final api = ApiService();
+      final res = await api.get('${ApiConfig.vendorDetail(id)}/cuisines', needsAuth: false);
+      if (api.isSuccess(res) && res.body.isNotEmpty) {
+        final decoded = jsonDecode(res.body);
+        if (decoded is List) {
+          tagList = decoded;
+        } else if (decoded is Map && decoded['cuisines'] is List) {
+          tagList = decoded['cuisines'];
+        }
       }
-    });
-    QuerySnapshot<Map<String, dynamic>> catQuery = await fireStore.collection(CollectionName.vendorCategories).where('publish', isEqualTo: true).get();
-    await Future.forEach(catQuery.docs, (QueryDocumentSnapshot<Map<String, dynamic>> document) {
-      Map<String, dynamic> catDoc = document.data();
-      if (catDoc.containsKey("id") && catDoc['id'].toString().isNotEmpty && catDoc.containsKey("title") && catDoc['title'].toString().isNotEmpty && prodTagList.contains(catDoc['id'])) {
-        tagList.add(catDoc['title']);
-      }
-    });
+    } catch (e) {
+      log('getVendorCuisines error: $e');
+    }
     return tagList;
   }
 
   static Future<NotificationModel?> getNotificationContent(String type) async {
     NotificationModel? notificationModel;
-    await fireStore.collection(CollectionName.dynamicNotification).where('type', isEqualTo: type).get().then((value) {
-      print("------>");
-      if (value.docs.isNotEmpty) {
-        print(value.docs.first.data());
-
-        notificationModel = NotificationModel.fromJson(value.docs.first.data());
-      } else {
-        notificationModel = NotificationModel(id: "", message: "Notification setup is pending", subject: "setup notification", type: "");
+    try {
+      final api = ApiService();
+      final res = await api.get('/catalog/notification-templates', queryParams: {'type': type}, needsAuth: false);
+      if (api.isSuccess(res) && res.body.isNotEmpty) {
+        final decoded = jsonDecode(res.body);
+        if (decoded is List && decoded.isNotEmpty && decoded.first is Map<String, dynamic>) {
+          notificationModel = NotificationModel.fromJson(decoded.first);
+        } else if (decoded is Map<String, dynamic> && decoded.isNotEmpty) {
+          notificationModel = NotificationModel.fromJson(decoded);
+        }
       }
-    });
+    } catch (e) {
+      log('getNotificationContent error: $e');
+    }
+    notificationModel ??= NotificationModel(id: "", message: "Notification setup is pending", subject: "setup notification", type: "");
     return notificationModel;
   }
 
   static Future<bool?> deleteUser() async {
-    bool? isDelete;
     try {
-      await fireStore.collection(CollectionName.users).doc(FireStoreUtils.getCurrentUid()).delete();
-
-      // delete user  from firebase auth
-      await deleteAuthUser(FireStoreUtils.getCurrentUid()).then((value) {
-        isDelete = true;
-      });
+      final api = ApiService();
+      final res = await api.delete(ApiConfig.userMe);
+      if (api.isSuccess(res)) {
+        await api.clearSession();
+        return true;
+      }
     } catch (e, s) {
-      log('FireStoreUtils.firebaseCreateNewUser $e $s');
-      return false;
+      log('FireStoreUtils.deleteUser $e $s');
     }
-    return isDelete;
+    return false;
   }
 
   static Future<bool> deleteAuthUser(String uid) async {
-    try {
-      final user = FirebaseAuth.instance.currentUser;
-      if (user == null) {
-        print("❌ No user is logged in.");
-        return false;
-      }
-
-      final idToken = await user.getIdToken();
-      final projectId = DefaultFirebaseOptions.currentPlatform.projectId;
-      final url = Uri.parse('https://us-central1-$projectId.cloudfunctions.net/deleteUser');
-
-      final response = await http.post(
-        url,
-        headers: {
-          'Authorization': 'Bearer $idToken',
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({
-          'data': {'uid': uid}, // 👈 matches your Cloud Function structure
-        }),
-      );
-
-      print("Response [${response.statusCode}]: ${response.body}");
-
-      if (response.statusCode == 200) {
-        final decoded = jsonDecode(response.body);
-        return decoded['result']?['success'] == true || decoded['success'] == true;
-      } else {
-        print("⚠️ Cloud Function failed: ${response.body}");
-        return false;
-      }
-    } catch (e) {
-      print("❌ Error deleting driver: $e");
-      return false;
-    }
+    final res = await deleteUser();
+    return res == true;
   }
 
   static Future<List<DocumentModel>> getDocumentList() async {
     List<DocumentModel> documentList = [];
-    await fireStore.collection(CollectionName.documents).where('type', isEqualTo: "driver").where('enable', isEqualTo: true).get().then((value) {
-      for (var element in value.docs) {
-        DocumentModel documentModel = DocumentModel.fromJson(element.data());
-        documentList.add(documentModel);
+    try {
+      final api = ApiService();
+      final res = await api.get('/catalog/document-types', queryParams: {'audience': 'driver'}, needsAuth: false);
+      if (api.isSuccess(res)) {
+        final decoded = jsonDecode(res.body);
+        final List<dynamic> list = decoded is List ? decoded : (decoded is Map && decoded['documents'] is List ? decoded['documents'] : (decoded is Map && decoded['data'] is List ? decoded['data'] : []));
+        for (var element in list) {
+          if (element is Map<String, dynamic>) {
+            documentList.add(DocumentModel.fromJson(element));
+          }
+        }
       }
-    }).catchError((error) {
+    } catch (error) {
       log(error.toString());
-    });
+    }
     return documentList;
   }
 
   static Future<DriverDocumentModel?> getDocumentOfDriver() async {
-    DriverDocumentModel? driverDocumentModel;
-    await fireStore.collection(CollectionName.documentsVerify).doc(getCurrentUid()).get().then((value) async {
-      if (value.exists) {
-        driverDocumentModel = DriverDocumentModel.fromJson(value.data()!);
+    try {
+      final api = ApiService();
+      final res = await api.get(ApiConfig.userDocuments);
+      if (api.isSuccess(res) && res.body.isNotEmpty) {
+        final decoded = jsonDecode(res.body);
+        if (decoded is List) {
+          final docs = decoded
+              .whereType<Map<String, dynamic>>()
+              .map((e) => Documents.fromJson(e))
+              .toList();
+          return DriverDocumentModel(documents: docs);
+        } else if (decoded is Map<String, dynamic> && decoded.isNotEmpty) {
+          return DriverDocumentModel.fromJson(decoded);
+        }
       }
-    });
-    return driverDocumentModel;
+    } catch (e) {
+      log('getDocumentOfDriver error: $e');
+    }
+    return null;
   }
 
   static Future addDriverInbox(InboxModel inboxModel) async {
-    return await fireStore.collection("chat_driver").doc(inboxModel.orderId).set(inboxModel.toJson()).then((document) {
-      return inboxModel;
-    });
+    return await addInbox(inboxModel);
   }
 
   static Future addDriverChat(ConversationModel conversationModel) async {
-    return await fireStore.collection("chat_driver").doc(conversationModel.orderId).collection("thread").doc(conversationModel.id).set(conversationModel.toJson()).then((document) {
-      return conversationModel;
-    });
+    return await addChat(conversationModel);
   }
 
   static Future addRestaurantChat(ConversationModel conversationModel) async {
-    return await fireStore.collection("chat_restaurant").doc(conversationModel.orderId).collection("thread").doc(conversationModel.id).set(conversationModel.toJson()).then((document) {
-      return conversationModel;
-    });
+    return await addChat(conversationModel);
+  }
+
+  static Future<String> _uploadFileToBackend(File file, String folder) async {
+    final token = Preferences.getString(Preferences.accessToken);
+    final request = http.MultipartRequest(
+      'POST',
+      Uri.parse('${ApiConfig.baseUrl}${ApiConfig.upload}'),
+    );
+    if (token.isNotEmpty) {
+      request.headers['Authorization'] = 'Bearer $token';
+    }
+    request.fields['folder'] = folder;
+    request.files.add(await http.MultipartFile.fromPath('file', file.path));
+    final streamed = await request.send();
+    final response = await http.Response.fromStream(streamed);
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      final data = jsonDecode(response.body);
+      if (data is Map && data['url'] != null) {
+        return data['url'].toString();
+      }
+    }
+    throw Exception('Upload failed with status ${response.statusCode}');
   }
 
   static Future<Url> uploadChatImageToFireStorage(File image, BuildContext context) async {
     ShowToastDialog.showLoader("Please wait");
-    var uniqueID = const Uuid().v4();
-    Reference upload = FirebaseStorage.instance.ref().child('images/$uniqueID.png');
-    UploadTask uploadTask = upload.putFile(image);
-    var storageRef = (await uploadTask.whenComplete(() {})).ref;
-    var downloadUrl = await storageRef.getDownloadURL();
-    var metaData = await storageRef.getMetadata();
-    ShowToastDialog.closeLoader();
-    return Url(mime: metaData.contentType ?? 'image', url: downloadUrl.toString());
+    try {
+      final downloadUrl = await _uploadFileToBackend(image, 'images');
+      ShowToastDialog.closeLoader();
+      return Url(mime: 'image/png', url: downloadUrl);
+    } catch (e) {
+      ShowToastDialog.closeLoader();
+      rethrow;
+    }
   }
-
-  // static Future<ChatVideoContainer> uploadChatVideoToFireStorage(File video, BuildContext context) async {
-  //   ShowToastDialog.showLoader("Please wait");
-  //   var uniqueID = const Uuid().v4();
-  //   Reference upload = FirebaseStorage.instance.ref().child('videos/$uniqueID.mp4');
-  //   SettableMetadata metadata = SettableMetadata(contentType: 'video');
-  //   UploadTask uploadTask = upload.putFile(video, metadata);
-  //   var storageRef = (await uploadTask.whenComplete(() {})).ref;
-  //   var downloadUrl = await storageRef.getDownloadURL();
-  //   var metaData = await storageRef.getMetadata();
-  //   final uint8list = await VideoThumbnail.thumbnailFile(video: downloadUrl, thumbnailPath: (await getTemporaryDirectory()).path, imageFormat: ImageFormat.PNG);
-  //   final file = File(uint8list ?? '');
-  //   String thumbnailDownloadUrl = await uploadVideoThumbnailToFireStorage(file);
-  //   ShowToastDialog.closeLoader();
-  //   return ChatVideoContainer(videoUrl: Url(url: downloadUrl.toString(), mime: metaData.contentType ?? 'video'), thumbnailUrl: thumbnailDownloadUrl);
-  // }
 
   static Future<ChatVideoContainer?> uploadChatVideoToFireStorage(BuildContext context, File video) async {
     try {
       ShowToastDialog.showLoader("Uploading video...");
-      final String uniqueID = const Uuid().v4();
-      final Reference videoRef = FirebaseStorage.instance.ref('videos/$uniqueID.mp4');
-      final UploadTask uploadTask = videoRef.putFile(
-        video,
-        SettableMetadata(contentType: 'video/mp4'),
-      );
-      await uploadTask;
-      final String videoUrl = await videoRef.getDownloadURL();
+      final String videoUrl = await _uploadFileToBackend(video, 'videos');
       ShowToastDialog.showLoader("Generating thumbnail...");
       File thumbnail = await VideoCompress.getFileThumbnail(
         video.path,
-        quality: 75, // 0 - 100
-        position: -1, // Get the first frame
+        quality: 75,
+        position: -1,
       );
-
-      final String thumbnailID = const Uuid().v4();
-      final Reference thumbnailRef = FirebaseStorage.instance.ref('thumbnails/$thumbnailID.jpg');
-      final UploadTask thumbnailUploadTask = thumbnailRef.putData(
-        thumbnail.readAsBytesSync(),
-        SettableMetadata(contentType: 'image/jpeg'),
-      );
-      await thumbnailUploadTask;
-      final String thumbnailUrl = await thumbnailRef.getDownloadURL();
-      var metaData = await thumbnailRef.getMetadata();
+      final String thumbnailUrl = await _uploadFileToBackend(thumbnail, 'thumbnails');
       ShowToastDialog.closeLoader();
-
-      return ChatVideoContainer(videoUrl: Url(url: videoUrl.toString(), mime: metaData.contentType ?? 'video'), thumbnailUrl: thumbnailUrl);
+      return ChatVideoContainer(videoUrl: Url(url: videoUrl, mime: 'video/mp4'), thumbnailUrl: thumbnailUrl);
     } catch (e) {
       ShowToastDialog.closeLoader();
       ShowToastDialog.showToast("Error: ${e.toString()}");
@@ -1156,64 +1202,38 @@ class FireStoreUtils {
   }
 
   static Future<String> uploadVideoThumbnailToFireStorage(File file) async {
-    var uniqueID = const Uuid().v4();
-    Reference upload = FirebaseStorage.instance.ref().child('thumbnails/$uniqueID.png');
-    UploadTask uploadTask = upload.putFile(file);
-    var downloadUrl = await (await uploadTask.whenComplete(() {})).ref.getDownloadURL();
-    return downloadUrl.toString();
+    return await _uploadFileToBackend(file, 'thumbnails');
   }
 
   static Future<bool> uploadDriverDocument(Documents documents) async {
-    bool isAdded = false;
-    DriverDocumentModel driverDocumentModel = DriverDocumentModel();
-    List<Documents> documentsList = [];
-    await fireStore.collection(CollectionName.documentsVerify).doc(getCurrentUid()).get().then((value) async {
-      if (value.exists) {
-        DriverDocumentModel newDriverDocumentModel = DriverDocumentModel.fromJson(value.data()!);
-        documentsList = newDriverDocumentModel.documents!;
-        var contain = newDriverDocumentModel.documents!.where((element) => element.documentId == documents.documentId);
-        if (contain.isEmpty) {
-          documentsList.add(documents);
-
-          driverDocumentModel.id = getCurrentUid();
-          driverDocumentModel.type = "driver";
-          driverDocumentModel.documents = documentsList;
-        } else {
-          var index = newDriverDocumentModel.documents!.indexWhere((element) => element.documentId == documents.documentId);
-
-          driverDocumentModel.id = getCurrentUid();
-          driverDocumentModel.type = "driver";
-          documentsList.removeAt(index);
-          documentsList.insert(index, documents);
-          driverDocumentModel.documents = documentsList;
-          isAdded = false;
-        }
-      } else {
-        documentsList.add(documents);
-        driverDocumentModel.id = getCurrentUid();
-        driverDocumentModel.type = "driver";
-        driverDocumentModel.documents = documentsList;
-      }
-    });
-
-    await fireStore.collection(CollectionName.documentsVerify).doc(getCurrentUid()).set(driverDocumentModel.toJson()).then((value) {
-      isAdded = true;
-    }).catchError((error) {
-      isAdded = false;
+    try {
+      final api = ApiService();
+      final res = await api.post(ApiConfig.userDocuments, {
+        'documentTypeId': documents.documentId,
+        if (documents.frontImage != null) 'frontImage': documents.frontImage,
+        if (documents.backImage != null) 'backImage': documents.backImage,
+      });
+      return api.isSuccess(res);
+    } catch (error) {
       log(error.toString());
-    });
-
-    return isAdded;
+      return false;
+    }
   }
 
   static Future<WithdrawMethodModel?> getWithdrawMethod() async {
-    WithdrawMethodModel? withdrawMethodModel;
-    await fireStore.collection(CollectionName.withdrawMethod).where("userId", isEqualTo: getCurrentUid()).get().then((value) async {
-      if (value.docs.isNotEmpty) {
-        withdrawMethodModel = WithdrawMethodModel.fromJson(value.docs.first.data());
+    try {
+      final api = ApiService();
+      final res = await api.get(ApiConfig.payoutMethod);
+      if (api.isSuccess(res) && res.body.isNotEmpty) {
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map<String, dynamic> && decoded.isNotEmpty) {
+          return WithdrawMethodModel.fromJson(decoded);
+        }
       }
-    });
-    return withdrawMethodModel;
+    } catch (e) {
+      log('getWithdrawMethod error: $e');
+    }
+    return null;
   }
 
   static Future<WithdrawMethodModel?> setWithdrawMethod(WithdrawMethodModel withdrawMethodModel) async {
@@ -1221,27 +1241,46 @@ class FireStoreUtils {
       withdrawMethodModel.id = const Uuid().v4();
       withdrawMethodModel.userId = getCurrentUid();
     }
-    await fireStore.collection(CollectionName.withdrawMethod).doc(withdrawMethodModel.id).set(withdrawMethodModel.toJson()).then((value) async {});
+    try {
+      final api = ApiService();
+      await api.put(ApiConfig.payoutMethod, {'data': withdrawMethodModel.toJson()});
+    } catch (e) {
+      log('setWithdrawMethod error: $e');
+    }
     return withdrawMethodModel;
   }
 
   static Future<List<WithdrawalModel>?> getWithdrawHistory() async {
     List<WithdrawalModel> walletTransactionList = [];
-    await fireStore.collection(CollectionName.driverPayouts).where('driverID', isEqualTo: Constant.userModel!.id.toString()).orderBy('paidDate', descending: true).get().then((value) {
-      for (var element in value.docs) {
-        WithdrawalModel walletTransactionModel = WithdrawalModel.fromJson(element.data());
-        walletTransactionList.add(walletTransactionModel);
+    try {
+      final api = ApiService();
+      final res = await api.get(ApiConfig.payouts);
+      if (api.isSuccess(res)) {
+        final decoded = jsonDecode(res.body);
+        final List<dynamic> list = decoded is List
+            ? decoded
+            : (decoded is Map && decoded['items'] is List
+                ? decoded['items']
+                : (decoded is Map && decoded['payouts'] is List
+                    ? decoded['payouts']
+                    : (decoded is Map && decoded['data'] is List ? decoded['data'] : [])));
+        for (var element in list) {
+          if (element is Map<String, dynamic>) {
+            walletTransactionList.add(WithdrawalModel.fromJson(element));
+          }
+        }
       }
-    }).catchError((error) {
+    } catch (error) {
       log(error.toString());
-    });
+    }
     return walletTransactionList;
   }
 
   static Future<void> sendPayoutMail({required String amount, required String payoutrequestid}) async {
     EmailTemplateModel? emailTemplateModel = await FireStoreUtils.getEmailTemplates(Constant.payoutRequest);
+    if (emailTemplateModel == null) return;
 
-    String body = emailTemplateModel!.subject.toString();
+    String body = emailTemplateModel.subject.toString();
     body = body.replaceAll("{userid}", Constant.userModel!.id.toString());
 
     String newString = emailTemplateModel.message.toString();
@@ -1254,198 +1293,138 @@ class FireStoreUtils {
   }
 
   static Future<bool> withdrawWalletAmount(WithdrawalModel userModel) async {
-    bool isUpdate = false;
-    await fireStore.collection(CollectionName.driverPayouts).doc(userModel.id).set(userModel.toJson()).whenComplete(() {
-      isUpdate = true;
-    }).catchError((error) {
-      log("Failed to update user: $error");
-      isUpdate = false;
-    });
-    return isUpdate;
-  }
-
-  static Future<bool> getFirestOrderOrNOt(OrderModel orderModel) async {
-    bool isFirst = true;
-    await fireStore.collection(CollectionName.restaurantOrders).where('authorID', isEqualTo: orderModel.authorID).get().then((value) {
-      if (value.size == 1) {
-        isFirst = true;
-      } else {
-        isFirst = false;
-      }
-    });
-    return isFirst;
-  }
-
-  static Future updateReferralAmount(OrderModel orderModel) async {
-    ReferralModel? referralModel;
-    await fireStore.collection(CollectionName.referral).doc(orderModel.authorID).get().then((value) {
-      if (value.data() != null) {
-        referralModel = ReferralModel.fromJson(value.data()!);
-      } else {
-        return;
-      }
-    });
-    if (referralModel != null) {
-      if (referralModel!.referralBy != null && referralModel!.referralBy!.isNotEmpty) {
-        WalletTransactionModel transactionModel = WalletTransactionModel(
-            id: Constant.getUuid(),
-            amount: double.parse(Constant.referralAmount.toString()),
-            date: Timestamp.now(),
-            paymentMethod: "Referral Amount",
-            transactionUser: "user",
-            userId: referralModel!.referralBy,
-            isTopup: true,
-            note: "You referral user has complete his this order #${orderModel.id}",
-            paymentStatus: "success");
-
-        await FireStoreUtils.setWalletTransaction(transactionModel).then((value) async {
-          if (value == true) {
-            await FireStoreUtils.updateUserWallet(amount: Constant.referralAmount.toString(), userId: referralModel!.referralBy.toString()).then((value) {});
-          }
-        });
-      } else {
-        return;
-      }
+    try {
+      final api = ApiService();
+      final res = await api.post(ApiConfig.payouts, userModel.toJson());
+      return api.isSuccess(res);
+    } catch (error) {
+      log("Failed to withdrawWalletAmount: $error");
+      return false;
     }
   }
 
-  static late StreamSubscription<QuerySnapshot> adminChatSeenSubscription;
+  static Future<bool> getFirestOrderOrNOt(OrderModel orderModel) async {
+    try {
+      final api = ApiService();
+      final res = await api.get(ApiConfig.orders);
+      if (api.isSuccess(res)) {
+        final decoded = jsonDecode(res.body);
+        final List<dynamic> list = decoded is List
+            ? decoded
+            : (decoded is Map && decoded['items'] is List
+                ? decoded['items']
+                : (decoded is Map && decoded['orders'] is List ? decoded['orders'] : []));
+        return list.length <= 1;
+      }
+    } catch (e) {
+      log('getFirestOrderOrNOt error: $e');
+    }
+    return false;
+  }
+
+  static Future updateReferralAmount(OrderModel orderModel) async {
+    if (orderModel.id == null || orderModel.id!.isEmpty) return;
+    try {
+      final api = ApiService();
+      final res = await api.post('/referrals/reward', {'orderId': orderModel.id});
+      if (!api.isSuccess(res)) {
+        log('updateReferralAmount non-2xx: ${res.statusCode}');
+      }
+    } catch (e) {
+      log('updateReferralAmount error: $e');
+    }
+  }
 
   static void setSeen() {
     final currentUserId = FireStoreUtils.getCurrentUid();
-
-    adminChatSeenSubscription = fireStore
-        .collection(CollectionName.chat)
-        .doc(currentUserId)
-        .collection("thread")
-        .where('senderId', isEqualTo: Constant.adminType)
-        .where('seen', isEqualTo: false)
-        .snapshots()
-        .listen((querySnapshot) async {
-      for (final doc in querySnapshot.docs) {
-        try {
-          await doc.reference.update({'seen': true});
-        } catch (e) {
-          log(e.toString());
-        }
-      }
-    }, onError: (error) {
-      log(error.toString());
+    if (currentUserId.isEmpty) return;
+    ApiService().post('/chat/threads/$currentUserId/seen', {}).catchError((e) {
+      log('setSeen error: $e');
+      return http.Response('', 500);
     });
   }
 
-  static void stopSeenListener() {
-    adminChatSeenSubscription.cancel();
-  }
+  static void stopSeenListener() {}
 
-  static Future<ConversationModel> addChat(ConversationModel conversationModel) async {
-    final chatCollection = fireStore.collection(CollectionName.chat);
-    final docId = (conversationModel.receiverId?.contains('admin') == false) ? conversationModel.orderId : conversationModel.senderId;
-    await chatCollection.doc(docId).collection("thread").doc(conversationModel.id).set(conversationModel.toJson());
-    log("conversationModel :: 22 :: $docId ::  ${conversationModel.toJson()} ");
+  static Future<ConversationModel> addChat(ConversationModel conversationModel, {String? threadId}) async {
+    var id = threadId;
+    if ((id == null || id.isEmpty) && conversationModel.orderId != null && conversationModel.orderId!.isNotEmpty) {
+      final withRole = conversationModel.receiverId == 'vendor' ? 'vendor' : 'customer';
+      final res = await ApiService().post('/chat/threads', {
+        'orderId': conversationModel.orderId,
+        'with': withRole,
+      });
+      if (ApiService().isSuccess(res)) {
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map && decoded['id'] != null) {
+          id = decoded['id'].toString();
+        }
+      }
+    }
+    if (id != null && id.isNotEmpty) {
+      await ApiService().post('/chat/threads/$id/messages', {
+        'messageType': conversationModel.messageType ?? 'text',
+        if (conversationModel.message != null && conversationModel.message!.isNotEmpty)
+          'message': conversationModel.message,
+        if (conversationModel.url != null && conversationModel.url!.url.isNotEmpty)
+          'url': conversationModel.url!.url,
+        if (conversationModel.url != null && conversationModel.url!.mime.isNotEmpty)
+          'mime': conversationModel.url!.mime,
+        if (conversationModel.videoThumbnail != null && conversationModel.videoThumbnail!.isNotEmpty)
+          'videoThumbnail': conversationModel.videoThumbnail,
+      });
+    }
     return conversationModel;
   }
 
   static Future<InboxModel> addInbox(InboxModel inboxModel) async {
-    final collection = fireStore.collection(CollectionName.chat);
-    final docId = (inboxModel.senderReceiverId?.contains('admin') == false) ? inboxModel.orderId : inboxModel.senderId;
-    await collection.doc(docId).set(inboxModel.toJson());
-    log("inboxModel :: 22 :: ${inboxModel.senderReceiverId?.contains('admin')} :: $docId ::  ${inboxModel.toJson()} ");
+    if (inboxModel.orderId != null && inboxModel.orderId!.isNotEmpty) {
+      final withRole = inboxModel.receiverId == 'vendor' ? 'vendor' : 'customer';
+      await ApiService().post('/chat/threads', {
+        'orderId': inboxModel.orderId,
+        'with': withRole,
+      });
+    }
     return inboxModel;
   }
 
   static Future<UserModel?> getUserByPhoneNumber(
       {required String countryCode, required String phoneNumber}) async {
-    UserModel? userModel;
-    try {
-      final snapshot = await fireStore
-          .collection(CollectionName.users)
-          .where('phoneNumber', isEqualTo: phoneNumber)
-          .where('countryCode', isEqualTo: countryCode)
-          .limit(1)
-          .get();
-
-      if (snapshot.docs.isNotEmpty) {
-        userModel = UserModel.fromJson(snapshot.docs.first.data());
-        userModel.id ??= snapshot.docs.first.id;
-      }
-    } catch (error) {
-      log("Failed to get user by phone: $error");
-    }
-    return userModel;
+    log("getUserByPhoneNumber: /users/lookup is not supported by backend; skipping.");
+    return null;
   }
 
   static Future<UserModel?> getUserByEmail(String email) async {
-    UserModel? userModel;
-    final normalizedEmail = email.trim().toLowerCase();
-    try {
-      QuerySnapshot snapshot = await fireStore.collection(CollectionName.users).where('email', isEqualTo: normalizedEmail).limit(1).get();
-
-      if (snapshot.docs.isNotEmpty) {
-        userModel = UserModel.fromJson(snapshot.docs.first.data() as Map<String, dynamic>);
-      } else {
-        userModel = null; // No user found
-      }
-    } catch (error) {
-      log("Failed to get user by email: $error");
-      userModel = null;
-    }
-
-    return userModel;
+    log("getUserByEmail: /users/lookup is not supported by backend; skipping.");
+    return null;
   }
 
-  static late StreamSubscription<QuerySnapshot> orderChatSeenSubscription;
-
-  static void setSeenChatForOrder({required String orderId}) {
-    orderChatSeenSubscription = fireStore
-        .collection(CollectionName.chat)
-        .doc(orderId)
-        .collection("thread")
-        .where('senderId', isNotEqualTo: FireStoreUtils.getCurrentUid())
-        .where('seen', isEqualTo: false)
-        .snapshots()
-        .listen((querySnapshot) async {
-      for (final doc in querySnapshot.docs) {
-        try {
-          await doc.reference.update({'seen': true});
-        } catch (e) {
-          log(e.toString());
-        }
-      }
-    }, onError: (error) {
-      log(error.toString());
+  static void setSeenChatForOrder({required String orderId, String? threadId}) {
+    final id = (threadId != null && threadId.isNotEmpty) ? threadId : orderId;
+    if (id.isEmpty) return;
+    ApiService().post('/chat/threads/$id/seen', {}).catchError((e) {
+      log('setSeenChatForOrder error: $e');
+      return http.Response('', 500);
     });
   }
 
   static Future<UserModel?> getUserByEmailRole(String email) async {
-    UserModel? userModel;
-    final normalizedEmail = email.trim().toLowerCase();
-    try {
-      QuerySnapshot snapshot = await fireStore.collection(CollectionName.users).where('role', isEqualTo: Constant.userRoleDriver).where('email', isEqualTo: normalizedEmail).limit(1).get();
-
-      if (snapshot.docs.isNotEmpty) {
-        userModel = UserModel.fromJson(snapshot.docs.first.data() as Map<String, dynamic>);
-      } else {
-        userModel = null; // No user found
-      }
-    } catch (error) {
-      log("Failed to get user by email: $error");
-      userModel = null;
-    }
-
-    return userModel;
+    log("getUserByEmailRole: /users/lookup is not supported by backend; skipping.");
+    return null;
   }
 
-  static void stopSeenForOrderListener() {
-    orderChatSeenSubscription.cancel();
-  }
+  static void stopSeenForOrderListener() {}
 
   static Future<void> _loadDriverCashbackOfferSetting() async {
     try {
-      final value =
-          await fireStore.collection(CollectionName.settings).doc("driverCashbackOffer").get();
-      if (value.exists) {
-        Constant.isDriverCashbackActive = value.data()?['isEnable'] ?? false;
+      final api = ApiService();
+      final res = await api.get(ApiConfig.settings, needsAuth: false);
+      if (api.isSuccess(res)) {
+        final data = api.parseResponse(res);
+        final offer = data['driverCashbackOffer'];
+        if (offer is Map) {
+          Constant.isDriverCashbackActive = offer['isEnable'] ?? false;
+        }
       }
     } catch (e) {
       log('load driverCashbackOffer: $e');
@@ -1461,9 +1440,16 @@ class FireStoreUtils {
   static Future<List<DriverCashbackModel>> getAllDriverCashbacks() async {
     final list = <DriverCashbackModel>[];
     try {
-      final snap = await fireStore.collection(CollectionName.driverCashback).get();
-      for (final doc in snap.docs) {
-        list.add(DriverCashbackModel.fromJson(doc.data()));
+      final api = ApiService();
+      final res = await api.get(ApiConfig.cashbacks);
+      if (api.isSuccess(res)) {
+        final decoded = jsonDecode(res.body);
+        final List<dynamic> items = decoded is List ? decoded : (decoded is Map && decoded['cashbacks'] is List ? decoded['cashbacks'] : (decoded is Map && decoded['data'] is List ? decoded['data'] : []));
+        for (final doc in items) {
+          if (doc is Map<String, dynamic>) {
+            list.add(DriverCashbackModel.fromJson(doc));
+          }
+        }
       }
     } catch (e) {
       log('getAllDriverCashbacks: $e');
@@ -1477,13 +1463,19 @@ class FireStoreUtils {
   ) async {
     final list = <DriverCashbackRedeemModel>[];
     try {
-      final snap = await fireStore
-          .collection(CollectionName.driverCashbackRedeem)
-          .where('cashbackId', isEqualTo: cashbackId)
-          .where('userId', isEqualTo: driverId)
-          .get();
-      for (final doc in snap.docs) {
-        list.add(DriverCashbackRedeemModel.fromJson(doc.data()));
+      final api = ApiService();
+      final res = await api.get(
+        '${ApiConfig.cashbacks}/redeemed',
+        queryParams: {'cashbackId': cashbackId, 'userId': driverId},
+      );
+      if (api.isSuccess(res)) {
+        final decoded = jsonDecode(res.body);
+        final List<dynamic> items = decoded is List ? decoded : (decoded is Map && decoded['data'] is List ? decoded['data'] : []);
+        for (final doc in items) {
+          if (doc is Map<String, dynamic>) {
+            list.add(DriverCashbackRedeemModel.fromJson(doc));
+          }
+        }
       }
     } catch (e) {
       log('getDriverRedeemedCashbacks: $e');
@@ -1492,43 +1484,24 @@ class FireStoreUtils {
   }
 
   static Future<bool> setDriverCashbackRedeem(DriverCashbackRedeemModel model) async {
-    bool ok = false;
     try {
-      await fireStore
-          .collection(CollectionName.driverCashbackRedeem)
-          .doc(model.id)
-          .set(model.toJson());
-      ok = true;
+      final api = ApiService();
+      final res = await api.post('${ApiConfig.cashbacks}/redeems', model.toJson());
+      return api.isSuccess(res);
     } catch (e) {
       log('setDriverCashbackRedeem: $e');
+      return false;
     }
-    return ok;
   }
 
   static Future<bool> deleteDriverCashbackRedeem(OrderModel orderModel) async {
-    bool deleted = false;
     try {
-      QuerySnapshot snap;
-      if (orderModel.driverCashback?.id != null &&
-          orderModel.driverCashback!.id!.isNotEmpty) {
-        snap = await fireStore
-            .collection(CollectionName.driverCashbackRedeem)
-            .where('orderId', isEqualTo: orderModel.id)
-            .where('cashbackId', isEqualTo: orderModel.driverCashback!.id)
-            .get();
-      } else {
-        snap = await fireStore
-            .collection(CollectionName.driverCashbackRedeem)
-            .where('orderId', isEqualTo: orderModel.id)
-            .get();
-      }
-      for (final doc in snap.docs) {
-        await fireStore.collection(CollectionName.driverCashbackRedeem).doc(doc.id).delete();
-        deleted = true;
-      }
+      final api = ApiService();
+      final res = await api.delete('${ApiConfig.cashbacks}/redeems/${orderModel.id ?? ''}');
+      return api.isSuccess(res);
     } catch (e) {
       log('deleteDriverCashbackRedeem: $e');
+      return false;
     }
-    return deleted;
   }
 }

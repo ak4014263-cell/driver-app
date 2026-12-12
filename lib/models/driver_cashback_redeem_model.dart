@@ -1,4 +1,4 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:driver/utils/timestamp.dart';
 
 class DriverCashbackRedeemModel {
   final String? id;
@@ -21,7 +21,7 @@ class DriverCashbackRedeemModel {
       cashbackId: json['cashbackId'],
       userId: json['userId'],
       orderId: json['orderId'],
-      createdAt: json['createdAt'] == null ? null : json['createdAt'] as Timestamp,
+      createdAt: Timestamp.tryParse(json['createdAt']),
     );
   }
 
@@ -31,7 +31,7 @@ class DriverCashbackRedeemModel {
       'cashbackId': cashbackId,
       'userId': userId,
       'orderId': orderId,
-      'createdAt': createdAt,
+      'createdAt': createdAt?.toJson(),
     };
   }
 }

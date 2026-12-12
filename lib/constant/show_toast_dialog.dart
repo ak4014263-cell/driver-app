@@ -13,7 +13,7 @@ class ShowToastDialog {
       ..dismissOnTap = false;
     // String translated = await DynamicTranslator.translate(message);
     EasyLoading.show(
-      status: "$message".tr,
+      status: message.tr,
       maskType: EasyLoadingMaskType.black,
     );
   }

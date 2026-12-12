@@ -5,6 +5,7 @@ import 'package:driver/themes/app_them_data.dart';
 import 'package:driver/themes/responsive.dart';
 import 'package:driver/themes/round_button_fill.dart';
 import 'package:driver/utils/dark_theme_provider.dart';
+import 'package:driver/utils/invoice_download.dart';
 
 import 'package:driver/utils/network_image_widget.dart';
 import 'package:driver/widget/my_separator.dart';
@@ -566,14 +567,16 @@ class OrderDetailsScreen extends StatelessWidget {
                                                     ),
                                                     Text(
                                                       Constant.amountShow(
-                                                          amount: (double.parse(
-                                                                      cartProductModel
+                                                          amount: ((double.tryParse(cartProductModel
                                                                           .extrasPrice
-                                                                          .toString()) *
-                                                                  double.parse(
-                                                                      cartProductModel
+                                                                          ?.toString() ??
+                                                                      '') ??
+                                                                  0.0) *
+                                                              (double.tryParse(cartProductModel
                                                                           .quantity
-                                                                          .toString()))
+                                                                          ?.toString() ??
+                                                                      '') ??
+                                                                  0.0))
                                                               .toString()),
                                                       textAlign:
                                                           TextAlign.start,
@@ -1154,7 +1157,20 @@ class OrderDetailsScreen extends StatelessWidget {
                                     ),
                                   ),
                                 ),
-                          const SizedBox(
+                          if (controller.orderModel.value.status == Constant.orderCompleted &&
+                              controller.orderModel.value.driverID == Constant.userModel?.id)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 14),
+                              child: RoundedButtonFill(
+                                title: "Download Earnings Statement (PDF)",
+                                color: AppThemeData.driverApp300,
+                                textColor: AppThemeData.grey50,
+                                height: 5,
+                                onPress: () async {
+                                  InvoiceDownload.share(controller.orderModel.value.id, kind: '/driver');
+                                },
+                              ),
+                            ),                          const SizedBox(
                             height: 14,
                           ),
                         ],

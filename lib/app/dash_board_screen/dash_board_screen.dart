@@ -15,6 +15,7 @@ import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/controllers/dash_board_controller.dart';
 import 'package:driver/services/audio_player_service.dart';
+import 'package:driver/services/auth_service_new.dart';
 import 'package:driver/themes/app_them_data.dart';
 import 'package:driver/themes/custom_dialog_box.dart';
 import 'package:driver/utils/dark_theme_provider.dart';
@@ -23,7 +24,6 @@ import 'package:driver/utils/fire_store_utils.dart';
 import 'package:driver/utils/network_image_widget.dart';
 import 'package:driver/utils/preferences.dart';
 import 'package:driver/widget/translated_text.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -681,7 +681,7 @@ class DrawerView extends StatelessWidget {
                                 await AudioPlayerService.playSound(false);
                                 Constant.userModel!.fcmToken = "";
                                 await FireStoreUtils.updateUser(Constant.userModel!);
-                                await FirebaseAuth.instance.signOut();
+                                await AuthServiceNew().logout();
                                 Get.offAll(const LoginScreen());
                               },
                               negativeClick: () {

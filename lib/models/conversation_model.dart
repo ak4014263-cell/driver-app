@@ -1,4 +1,4 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:driver/utils/timestamp.dart';
 
 class ConversationModel {
   String? id;
@@ -41,7 +41,7 @@ class ConversationModel {
               ? Url.fromJson(parsedJson['url'])
               : null
           : Url(),
-      createdAt: parsedJson['createdAt'] ?? Timestamp.now(),
+      createdAt: Timestamp.tryParse(parsedJson['createdAt']) ?? Timestamp.now(),
       seen: parsedJson['seen'],
       recordingTimer: parsedJson['recordingTimer'],
     );

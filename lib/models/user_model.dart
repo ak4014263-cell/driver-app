@@ -1,4 +1,4 @@
-import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:driver/utils/timestamp.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/models/subscription_plan_model.dart';
 
@@ -74,44 +74,77 @@ class UserModel {
     return "${firstName ?? ''} ${lastName ?? ''}";
   }
 
+  static num? _parseNum(dynamic value) {
+    if (value == null) return null;
+    if (value is num) return value;
+    if (value is String) return num.tryParse(value);
+    return null;
+  }
+
   UserModel.fromJson(Map<String, dynamic> json) {
     id = json['id'];
     email = json['email'];
     firstName = json['firstName'];
     lastName = json['lastName'];
-    profilePictureURL = json['profilePictureURL'];
+    profilePictureURL = json['profilePictureURL'] ?? json['profilePictureUrl'];
     fcmToken = json['fcmToken'];
     countryCode = json['countryCode'];
-    countryISOCode = json['countryISOCode'];
+    countryISOCode = json['countryISOCode'] ?? json['countryIsoCode'];
     phoneNumber = json['phoneNumber'];
-    walletAmount = json['wallet_amount'] ?? 0;
-    createdAt = json['createdAt'];
+    walletAmount = _parseNum(json['wallet_amount'] ?? json['walletAmount']) ?? 0;
+    createdAt = Timestamp.tryParse(json['createdAt']);
     active = json['active'];
-    isActive = json['isActive'];
-    isDocumentVerify = json['isDocumentVerify'] ?? false;
+    isActive = json['isActive'] ?? json['isOnline'];
+    isDocumentVerify = json['isDocumentVerify'] ?? json['isDocumentVerified'] ?? false;
     role = json['role'] ?? 'user';
     location = json['location'] != null ? UserLocation.fromJson(json['location']) : null;
-    userBankDetails = json['userBankDetails'] != null ? UserBankDetails.fromJson(json['userBankDetails']) : null;
-    if (json['shippingAddress'] != null) {
+    final rawBank = json['userBankDetails'] ?? json['bankDetails'];
+    userBankDetails = rawBank != null ? UserBankDetails.fromJson(rawBank) : null;
+    final rawAddresses = json['shippingAddress'] ?? json['addresses'];
+    if (rawAddresses is List) {
       shippingAddress = <ShippingAddress>[];
-      json['shippingAddress'].forEach((v) {
-        shippingAddress!.add(ShippingAddress.fromJson(v));
-      });
+      for (final v in rawAddresses) {
+        if (v is Map<String, dynamic>) {
+          shippingAddress!.add(ShippingAddress.fromJson(v));
+        }
+      }
     }
     carName = json['carName'];
     carNumber = json['carNumber'];
-    carPictureURL = json['carPictureURL'];
+    carPictureURL = json['carPictureURL'] ?? json['carPictureUrl'];
     inProgressOrderID = json['inProgressOrderID'] ?? [];
     orderRequestData = json['orderRequestData'] ?? [];
-    vendorID = json['vendorID'] ?? '';
+    vendorID = json['vendorID'] ?? json['vendorId'] ?? '';
     zoneId = json['zoneId'] ?? '';
-    rotation = json['rotation'];
+    rotation = _parseNum(json['rotation']);
     appIdentifier = json['appIdentifier'];
     provider = json['provider'];
     subscriptionPlanId = json['subscriptionPlanId'];
-    subscriptionExpiryDate = json['subscriptionExpiryDate'];
-    subscriptionPlan = json['subscription_plan'] != null ? SubscriptionPlanModel.fromJson(json['subscription_plan']) : null;
+    subscriptionExpiryDate = Timestamp.tryParse(json['subscriptionExpiryDate']);
+    final rawPlan = json['subscription_plan'] ?? json['subscriptionPlan'];
+    subscriptionPlan = rawPlan != null ? SubscriptionPlanModel.fromJson(rawPlan) : null;
     isAutoVerify = json['isAutoVerify'];
+  }
+
+  Map<String, dynamic> toUpdateMeJson() {
+    return {
+      if (firstName != null) 'firstName': firstName,
+      if (lastName != null) 'lastName': lastName,
+      if (email != null) 'email': email,
+      if (profilePictureURL != null) 'profilePictureUrl': profilePictureURL,
+      if (countryCode != null) 'countryCode': countryCode,
+      if (countryISOCode != null) 'countryIsoCode': countryISOCode,
+      if (phoneNumber != null) 'phoneNumber': phoneNumber,
+      if (fcmToken != null) 'fcmToken': fcmToken,
+      if (appIdentifier != null) 'appIdentifier': appIdentifier,
+      'zoneId': (zoneId != null && zoneId!.isNotEmpty) ? zoneId : null,
+      if (userBankDetails != null) 'bankDetails': userBankDetails!.toJson(),
+      if (role == Constant.userRoleDriver) ...{
+        if (carName != null) 'carName': carName,
+        if (carNumber != null) 'carNumber': carNumber,
+        if (carPictureURL != null) 'carPictureUrl': carPictureURL,
+      },
+    };
   }
 
   Map<String, dynamic> toJson() {
@@ -126,7 +159,7 @@ class UserModel {
     data['countryISOCode'] = countryISOCode;
     data['phoneNumber'] = phoneNumber;
     data['wallet_amount'] = walletAmount ?? 0;
-    data['createdAt'] = createdAt;
+    data['createdAt'] = createdAt?.toJson();
     data['active'] = active;
     data['isActive'] = isActive;
     data['role'] = role;
@@ -154,7 +187,7 @@ class UserModel {
     if (role == Constant.userRoleVendor) {
       data['vendorID'] = vendorID;
       data['subscriptionPlanId'] = subscriptionPlanId;
-      data['subscriptionExpiryDate'] = subscriptionExpiryDate;
+      data['subscriptionExpiryDate'] = subscriptionExpiryDate?.toJson();
       data['subscription_plan'] = subscriptionPlan?.toJson();
     }
     data['appIdentifier'] = appIdentifier;
@@ -212,7 +245,12 @@ class ShippingAddress {
     locality = json['locality'];
     isDefault = json['isDefault'];
     addressAs = json['addressAs'];
-    location = json['location'] == null ? null : UserLocation.fromJson(json['location']);
+    if (json['location'] != null) {
+      location = UserLocation.fromJson(json['location']);
+    } else if (json['latitude'] != null && json['longitude'] != null) {
+      // The backend stores flat latitude/longitude on the address.
+      location = UserLocation.fromJson({'latitude': json['latitude'], 'longitude': json['longitude']});
+    }
   }
 
   Map<String, dynamic> toJson() {

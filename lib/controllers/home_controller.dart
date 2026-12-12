@@ -3,7 +3,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'package:driver/constant/collection_name.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/send_notification.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
@@ -11,6 +10,7 @@ import 'package:driver/models/order_model.dart';
 import 'package:driver/models/user_model.dart';
 import 'package:driver/services/audio_player_service.dart';
 import 'package:driver/services/driver_cashback_service.dart';
+import 'package:driver/services/socket_service.dart';
 import 'package:driver/themes/app_them_data.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 import 'package:flutter/material.dart';
@@ -85,10 +85,38 @@ class HomeController extends GetxController {
     getArgument();
     setIcons();
     getDriver();
+    WidgetsBinding.instance.addObserver(_lifecycle);
+    // Safety net next to the live socket: look for a waiting offer every few seconds so a missed
+    // socket event (or a dead connection) never delays a new order.
+    _offerPoll = Timer.periodic(const Duration(seconds: 5), (_) => _pollForOffer());
+  }
+
+  Timer? _offerPoll;
+  bool _polling = false;
+  late final _OfferLifecycle _lifecycle = _OfferLifecycle(() {
+    SocketService().ensureConnected();
+    _pollForOffer();
+  });
+
+  Future<void> _pollForOffer() async {
+    if (_polling || currentOrder.value.id != null) return;
+    final uid = FireStoreUtils.getCurrentUid();
+    if (uid.isEmpty) return;
+    _polling = true;
+    try {
+      final offers = await FireStoreUtils.getDriverOffers();
+      if (offers.isNotEmpty && currentOrder.value.id == null) {
+        await _loadDriverAndOrder(uid);
+      }
+    } catch (_) {} finally {
+      _polling = false;
+    }
   }
 
   @override
   void onClose() {
+    _offerPoll?.cancel();
+    WidgetsBinding.instance.removeObserver(_lifecycle);
     // cancel running animations/streams
     _googleAnimKey++;
     _osmAnimKey++;
@@ -119,24 +147,18 @@ class HomeController extends GetxController {
     ShowToastDialog.showLoader("Please wait");
     await AudioPlayerService.playSound(false);
 
-    // Re-read order before accept — may already be claimed
     final orderId = currentOrder.value.id;
     if (orderId == null || orderId.isEmpty) {
       ShowToastDialog.closeLoader();
       ShowToastDialog.showToast("Order already assigned");
       return;
     }
-    final fresh = await FireStoreUtils.getOrderById(orderId);
-    if (fresh == null ||
-        fresh.status == Constant.noRiderAvailable ||
-        fresh.status == Constant.orderCancelled ||
-        fresh.status == Constant.orderRejected ||
-        (fresh.driverID != null &&
-            fresh.driverID!.isNotEmpty &&
-            fresh.driverID != driverModel.value.id)) {
+
+    final offerId = currentOrder.value.offerId ??
+        await FireStoreUtils.resolveOfferIdForOrder(orderId);
+    if (offerId == null || offerId.isEmpty) {
       driverModel.value.orderRequestData?.remove(orderId);
       driverModel.value.inProgressOrderID?.remove(orderId);
-      await FireStoreUtils.updateUser(driverModel.value);
       currentOrder.value = OrderModel();
       await clearMap();
       ShowToastDialog.closeLoader();
@@ -144,11 +166,19 @@ class HomeController extends GetxController {
       return;
     }
 
-    driverModel.value.inProgressOrderID ??= [];
-    driverModel.value.orderRequestData?.remove(currentOrder.value.id);
-    driverModel.value.inProgressOrderID?.add(currentOrder.value.id);
+    final accepted = await FireStoreUtils.acceptDriverOffer(offerId);
+    if (!accepted) {
+      ShowToastDialog.closeLoader();
+      ShowToastDialog.showToast("Order already assigned");
+      await _loadDriverAndOrder(driverModel.value.id ?? FireStoreUtils.getCurrentUid());
+      return;
+    }
 
-    await FireStoreUtils.updateUser(driverModel.value);
+    driverModel.value.inProgressOrderID ??= [];
+    driverModel.value.orderRequestData?.remove(orderId);
+    if (!driverModel.value.inProgressOrderID!.contains(orderId)) {
+      driverModel.value.inProgressOrderID!.add(orderId);
+    }
 
     currentOrder.value.status = Constant.driverAccepted;
     currentOrder.value.driverID = driverModel.value.id;
@@ -159,10 +189,14 @@ class HomeController extends GetxController {
       driverId: driverModel.value.id ?? '',
     );
 
-    await FireStoreUtils.setOrder(currentOrder.value);
-
-    await SendNotification.sendFcmMessage(Constant.driverAcceptedNotification, currentOrder.value.author!.fcmToken.toString(), {});
-    await SendNotification.sendFcmMessage(Constant.driverAcceptedNotification, currentOrder.value.vendor!.fcmToken.toString(), {});
+    final authorToken = currentOrder.value.author?.fcmToken;
+    if (authorToken != null && authorToken.isNotEmpty) {
+      await SendNotification.sendFcmMessage(Constant.driverAcceptedNotification, authorToken, {});
+    }
+    final vendorToken = currentOrder.value.vendor?.fcmToken;
+    if (vendorToken != null && vendorToken.isNotEmpty) {
+      await SendNotification.sendFcmMessage(Constant.driverAcceptedNotification, vendorToken, {});
+    }
     ShowToastDialog.closeLoader();
     final cb = currentOrder.value.driverCashback?.cashbackValue ?? 0;
     if (cb > 0) {
@@ -170,18 +204,32 @@ class HomeController extends GetxController {
         "${Constant.amountShow(amount: cb.toString())} cashback additional once completed",
       );
     }
+    await _loadDriverAndOrder(driverModel.value.id ?? FireStoreUtils.getCurrentUid());
   }
 
   Future<void> rejectOrder() async {
     ShowToastDialog.closeLoader();
     ShowToastDialog.showLoader("Please wait");
     await AudioPlayerService.playSound(false);
+
+    final orderId = currentOrder.value.id ?? '';
+    final offerId = currentOrder.value.offerId ??
+        await FireStoreUtils.resolveOfferIdForOrder(orderId);
+
+    bool rejected = false;
+    if (offerId != null && offerId.isNotEmpty) {
+      rejected = await FireStoreUtils.rejectDriverOffer(offerId);
+    }
+    if (!rejected) {
+      ShowToastDialog.closeLoader();
+      ShowToastDialog.showToast("Unable to reject order. Please try again.");
+      return;
+    }
+
     currentOrder.value.rejectedByDrivers?.add(driverModel.value.id);
     currentOrder.value.status = Constant.driverRejected;
     currentOrder.value = await DriverCashbackService.clearForOrder(currentOrder.value);
-    await FireStoreUtils.setOrder(currentOrder.value);
     driverModel.value.orderRequestData?.remove(currentOrder.value.id);
-    await FireStoreUtils.updateUser(driverModel.value);
     currentOrder.value = OrderModel();
     await clearMap();
 
@@ -191,7 +239,7 @@ class HomeController extends GetxController {
     ShowToastDialog.closeLoader();
   }
 
-  Future<void> clearMap() async {
+  Future<void> clearMap({bool reload = true}) async {
     await AudioPlayerService.playSound(false);
     if (Constant.selectedMapType != 'osm') {
       markers.clear();
@@ -201,13 +249,13 @@ class HomeController extends GetxController {
       routePoints.clear();
     }
     update();
-    getDriver();
+    if (reload) getDriver();
   }
 
   // -------------------------
   // Driver & order listeners
   // -------------------------
-  void getDriver() {
+  Future<void> getDriver() async {
     final uid = FireStoreUtils.getCurrentUid();
     if (uid.isEmpty || uid == '') {
       isLoading.value = false;
@@ -216,24 +264,49 @@ class HomeController extends GetxController {
     }
 
     _driverSub?.cancel();
-    _driverSub = FireStoreUtils.fireStore.collection(CollectionName.users).doc(uid).snapshots().listen(
-      (event) async {
-        if (event.exists) {
-          driverModel.value = UserModel.fromJson(event.data()!);
-          _applyLocalGpsToDriverModel();
-          if (driverModel.value.id != null) {
-            isLoading.value = false;
-            update();
-            changeData();
-            // Setup current order listener depending on state (singleOrderReceive or provided orderModel)
-            _setupOrderListener();
-          }
-        }
-      },
-      onError: (e) {
-        print("Driver listener error: $e");
-      },
-    );
+    await _loadDriverAndOrder(uid);
+
+    // Replace (not stack) listeners: getDriver() runs many times and each run used to add 3 more.
+    SocketService().off('offer.new');
+    SocketService().off('offer.closed');
+    SocketService().off('order.updated');
+    SocketService().onOfferNew((data) {
+      if (data is Map && data['order'] is Map<String, dynamic> && Constant.singleOrderReceive != false) {
+        final offered = OrderModel.fromJson(data['order'] as Map<String, dynamic>);
+        offered.offerId = data['offerId']?.toString();
+        currentOrder.value = offered;
+      }
+      _loadDriverAndOrder(uid);
+    });
+    SocketService().onOfferClosed((_) => _loadDriverAndOrder(uid));
+    SocketService().onOrderUpdate((_) => _loadDriverAndOrder(uid));
+  }
+
+  Future<void> _loadDriverAndOrder(String uid) async {
+    try {
+      final profile = await FireStoreUtils.getUserProfile(uid);
+      if (profile != null && profile.id != null) {
+        driverModel.value = profile;
+        Constant.userModel = profile;
+      } else if (Constant.userModel != null && Constant.userModel!.id != null) {
+        driverModel.value = Constant.userModel!;
+      }
+
+      _applyLocalGpsToDriverModel();
+      if (driverModel.value.id != null && driverModel.value.id!.isNotEmpty) {
+        isLoading.value = false;
+        update();
+        changeData();
+        await _setupOrderListener();
+      }
+    } catch (e) {
+      print("Driver listener error: $e");
+    } finally {
+      if (isLoading.value) {
+        isLoading.value = false;
+        update();
+      }
+    }
   }
 
   /// When live GPS is in Redis, Firestore users.location may be stale.
@@ -267,9 +340,22 @@ class HomeController extends GetxController {
     } else if (orderModel.value.id != null) {
       orderId = orderModel.value.id.toString();
     }
-    if (orderId == '') {
+    if ((orderId == null || orderId.isEmpty) && Constant.singleOrderReceive != false) {
+      final activeOrders = await FireStoreUtils.getDriverActiveOrders();
+      if (activeOrders.isNotEmpty) {
+        orderId = activeOrders.first.id;
+      } else {
+        final offers = await FireStoreUtils.getDriverOffers();
+        if (offers.isNotEmpty) {
+          currentOrder.value = offers.first;
+          orderId = offers.first.id;
+        }
+      }
+    }
+    if (orderId == null || orderId == '') {
       currentOrder.value = OrderModel();
-      clearMap();
+      // reload:false, otherwise clearMap -> getDriver -> here again = endless request loop (429s).
+      await clearMap(reload: false);
       await AudioPlayerService.playSound(false);
       if (Constant.selectedMapType == 'osm') {
         osmMarkers.value = [
@@ -279,7 +365,7 @@ class HomeController extends GetxController {
             height: 45,
             rotate: true,
             child: Transform.rotate(
-              angle: double.parse(driverModel.value.rotation.toString()) * (math.pi / 180),
+              angle: (driverModel.value.rotation ?? 0).toDouble() * (math.pi / 180),
               child: Image.asset('assets/images/food_delivery.png'),
             ),
           )
@@ -296,78 +382,71 @@ class HomeController extends GetxController {
       return;
     }
 
-    _orderSub = FireStoreUtils.fireStore
-        .collection(CollectionName.restaurantOrders)
-        .where('status', whereNotIn: [Constant.orderCancelled, Constant.orderRejected])
-        .where('id', isEqualTo: orderId)
-        .limit(1)
-        .snapshots()
-        .listen(
-          (snap) async {
-            if (snap.docs.isNotEmpty) {
-              final newOrder = OrderModel.fromJson(snap.docs.first.data());
-              // Never show no-rider orders in driver UI
-              if (newOrder.status == Constant.noRiderAvailable) {
-                driverModel.value.orderRequestData?.remove(newOrder.id);
-                driverModel.value.inProgressOrderID?.remove(newOrder.id);
-                await FireStoreUtils.updateUser(driverModel.value);
-                currentOrder.value = OrderModel();
-                await clearMap();
-                await AudioPlayerService.playSound(false);
-                update();
-                return;
-              }
-              currentOrder.value = newOrder;
-              if (newOrder.status == Constant.driverPending &&
-                  (driverModel.value.vendorID?.isEmpty ?? true) &&
-                  _cashbackPreviewOrderId != newOrder.id) {
-                _cashbackPreviewOrderId = newOrder.id;
-                final previewed = await DriverCashbackService.previewIfEligible(
-                  order: newOrder,
-                  driverId: driverModel.value.id ?? '',
-                );
-                if (currentOrder.value.id == previewed.id) {
-                  currentOrder.value = previewed;
-                  currentOrder.refresh();
-                }
-              } else if (newOrder.status != Constant.driverPending) {
-                _cashbackPreviewOrderId = null;
-              }
-              changeData();
-            } else {
-              if (Constant.selectedMapType == 'osm') {
-                final flutterMap.Marker driverMarker = flutterMap.Marker(
-                  point: location.LatLng(driverModel.value.location?.latitude ?? 0.0, driverModel.value.location?.longitude ?? 0.0),
-                  width: 45,
-                  height: 45,
-                  rotate: true,
-                  child: Transform.rotate(
-                    angle: double.parse(driverModel.value.rotation.toString()) * (math.pi / 180),
-                    child: Image.asset('assets/images/food_delivery.png'),
-                  ),
-                );
+    try {
+      final newOrder = await FireStoreUtils.getOrderById(orderId);
+      if (newOrder != null &&
+          newOrder.status != Constant.orderCancelled &&
+          newOrder.status != Constant.orderRejected) {
+        // Never show no-rider orders in driver UI
+        if (newOrder.status == Constant.noRiderAvailable) {
+          driverModel.value.orderRequestData?.remove(newOrder.id);
+          driverModel.value.inProgressOrderID?.remove(newOrder.id);
+          await FireStoreUtils.updateUser(driverModel.value);
+          currentOrder.value = OrderModel();
+          await clearMap(reload: false);
+          await AudioPlayerService.playSound(false);
+          update();
+          return;
+        }
+        currentOrder.value = newOrder;
+        if (newOrder.status == Constant.driverPending &&
+            (driverModel.value.vendorID?.isEmpty ?? true) &&
+            _cashbackPreviewOrderId != newOrder.id) {
+          _cashbackPreviewOrderId = newOrder.id;
+          final previewed = await DriverCashbackService.previewIfEligible(
+            order: newOrder,
+            driverId: driverModel.value.id ?? '',
+          );
+          if (currentOrder.value.id == previewed.id) {
+            currentOrder.value = previewed;
+            currentOrder.refresh();
+          }
+        } else if (newOrder.status != Constant.driverPending) {
+          _cashbackPreviewOrderId = null;
+        }
+        changeData();
+      } else {
+        if (Constant.selectedMapType == 'osm') {
+          final flutterMap.Marker driverMarker = flutterMap.Marker(
+            point: location.LatLng(driverModel.value.location?.latitude ?? 0.0, driverModel.value.location?.longitude ?? 0.0),
+            width: 45,
+            height: 45,
+            rotate: true,
+            child: Transform.rotate(
+              angle: (driverModel.value.rotation ?? 0).toDouble() * (math.pi / 180),
+              child: Image.asset('assets/images/food_delivery.png'),
+            ),
+          );
 
-                osmMarkers.value = [driverMarker];
-              } else {
-                osmMarkers.clear();
-                markers['Driver'] = Marker(
-                  markerId: const MarkerId('Driver'),
-                  position: LatLng(driverModel.value.location?.latitude ?? 0.0, driverModel.value.location?.longitude ?? 0.0),
-                  icon: taxiIcon ?? BitmapDescriptor.defaultMarker,
-                  anchor: const Offset(0.5, 0.5),
-                );
-              }
-              // Order removed or not found
-              currentOrder.value = OrderModel();
-              await AudioPlayerService.playSound(false);
-              update();
-              return;
-            }
-          },
-          onError: (e) {
-            print("Order listener error: $e");
-          },
-        );
+          osmMarkers.value = [driverMarker];
+        } else {
+          osmMarkers.clear();
+          markers['Driver'] = Marker(
+            markerId: const MarkerId('Driver'),
+            position: LatLng(driverModel.value.location?.latitude ?? 0.0, driverModel.value.location?.longitude ?? 0.0),
+            icon: taxiIcon ?? BitmapDescriptor.defaultMarker,
+            anchor: const Offset(0.5, 0.5),
+          );
+        }
+        // Order removed or not found
+        currentOrder.value = OrderModel();
+        await AudioPlayerService.playSound(false);
+        update();
+        return;
+      }
+    } catch (e) {
+      print("Order listener error: $e");
+    }
   }
 
   // -------------------------
@@ -740,7 +819,7 @@ class HomeController extends GetxController {
           CameraPosition(
             target: LatLng(Constant.locationDataFinal?.latitude ?? 0.0, Constant.locationDataFinal?.longitude ?? 0.0),
             zoom: 16,
-            bearing: double.parse('${driverModel.value.rotation ?? '0.0'}'),
+            bearing: double.tryParse('${driverModel.value.rotation ?? 0.0}') ?? 0.0,
           ),
         ),
       );
@@ -758,7 +837,7 @@ class HomeController extends GetxController {
         width: 45,
         height: 45,
         rotate: true,
-        child: Transform.rotate(angle: double.parse(driverModel.value.rotation.toString()) * (math.pi / 180), child: Image.asset('assets/images/food_delivery.png')));
+        child: Transform.rotate(angle: (double.tryParse('${driverModel.value.rotation ?? 0.0}') ?? 0.0) * (math.pi / 180), child: Image.asset('assets/images/food_delivery.png')));
     final src = flutterMap.Marker(point: source.value, width: 40, height: 40, child: Image.asset('assets/images/location_black3x.png'));
     final dst = flutterMap.Marker(point: destination.value, width: 40, height: 40, child: Image.asset('assets/images/location_orange3x.png'));
 
@@ -774,18 +853,18 @@ class HomeController extends GetxController {
           current.value = location.LatLng(driverModel.value.location?.latitude ?? 0.0, driverModel.value.location?.longitude ?? 0.0);
           destination.value = location.LatLng(currentOrder.value.vendor?.latitude ?? 0.0, currentOrder.value.vendor?.longitude ?? 0.0);
           await fetchRoute(current.value, destination.value);
-          updateOMSDriverLocation(lat: driverModel.value.location?.latitude ?? 0.0, lng: driverModel.value.location?.longitude ?? 0.0, rotation: double.parse("${driverModel.value.rotation ?? 0.0}"));
+          updateOMSDriverLocation(lat: driverModel.value.location?.latitude ?? 0.0, lng: driverModel.value.location?.longitude ?? 0.0, rotation: double.tryParse("${driverModel.value.rotation ?? 0.0}") ?? 0.0);
         } else if (currentOrder.value.status == Constant.orderInTransit) {
           current.value = location.LatLng(driverModel.value.location?.latitude ?? 0.0, driverModel.value.location?.longitude ?? 0.0);
           destination.value = location.LatLng(currentOrder.value.address?.location?.latitude ?? 0.0, currentOrder.value.address?.location?.longitude ?? 0.0);
           await fetchRoute(current.value, destination.value);
-          updateOMSDriverLocation(lat: driverModel.value.location?.latitude ?? 0.0, lng: driverModel.value.location?.longitude ?? 0.0, rotation: double.parse("${driverModel.value.rotation ?? 0.0}"));
+          updateOMSDriverLocation(lat: driverModel.value.location?.latitude ?? 0.0, lng: driverModel.value.location?.longitude ?? 0.0, rotation: double.tryParse("${driverModel.value.rotation ?? 0.0}") ?? 0.0);
         }
       } else {
         current.value = location.LatLng(currentOrder.value.author?.location?.latitude ?? 0.0, currentOrder.value.author?.location?.longitude ?? 0.0);
         destination.value = location.LatLng(currentOrder.value.vendor?.latitude ?? 0.0, currentOrder.value.vendor?.longitude ?? 0.0);
         await fetchRoute(current.value, destination.value);
-        updateOMSDriverLocation(lat: driverModel.value.location?.latitude ?? 0.0, lng: driverModel.value.location?.longitude ?? 0.0, rotation: double.parse("${driverModel.value.rotation ?? 0.0}"));
+        updateOMSDriverLocation(lat: driverModel.value.location?.latitude ?? 0.0, lng: driverModel.value.location?.longitude ?? 0.0, rotation: double.tryParse("${driverModel.value.rotation ?? 0.0}") ?? 0.0);
       }
     } catch (e) {
       print('getOSMPolyline Error: $e');
@@ -876,5 +955,16 @@ class HomeController extends GetxController {
     } else {
       await animateDriverMarkerOsm(location.LatLng(lat, lng), newRotation: rotation ?? (double.tryParse(driverModel.value.rotation.toString()) ?? 0.0));
     }
+  }
+}
+
+/// Forwards the "app resumed" lifecycle event to a callback.
+class _OfferLifecycle with WidgetsBindingObserver {
+  _OfferLifecycle(this.onResumed);
+  final void Function() onResumed;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) onResumed();
   }
 }

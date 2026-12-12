@@ -11,7 +11,7 @@ class LanguageModel {
     isActive = json['isActive'];
     slug = json['slug'];
     title = json['title'];
-    isRtl = json['is_rtl'];
+    isRtl = json['is_rtl'] ?? json['isRtl'];
     image = json['image'];
   }
 

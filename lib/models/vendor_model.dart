@@ -1,4 +1,4 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:driver/utils/timestamp.dart';
 import 'package:driver/models/admin_commission.dart';
 import 'package:driver/models/subscription_plan_model.dart';
 
@@ -97,8 +97,8 @@ class VendorModel {
       this.menuUpdatedAt});
 
   VendorModel.fromJson(Map<String, dynamic> json) {
-    author = json['author'];
-    dineInActive = json['dine_in_active'];
+    author = json['author'] ?? json['ownerId'];
+    dineInActive = json['dine_in_active'] ?? json['dineInActive'];
     openDineTime = json['openDineTime'];
     categoryID = json['categoryID'] is String ? [] : json['categoryID'] ?? [];
     id = json['id'];
@@ -110,7 +110,7 @@ class VendorModel {
         workingHours!.add(WorkingHours.fromJson(v));
       });
     }
-    location = json['location'];
+    location = json['location'] ?? json['address'];
     fcmToken = json['fcmToken'];
     g = json['g'] != null ? G.fromJson(json['g']) : null;
     hidephotos = json['hidephotos'];
@@ -119,18 +119,20 @@ class VendorModel {
     reviewsCount = json['reviewsCount'] ?? 0.0;
     photo = json['photo'];
     description = json['description'];
-    walletAmount = json['walletAmount'];
+    walletAmount = json['walletAmount'] is num
+        ? json['walletAmount']
+        : num.tryParse(json['walletAmount']?.toString() ?? '');
     closeDineTime = json['closeDineTime'];
     zoneId = json['zoneId'];
-    createdAt = json['createdAt'];
-    longitude = double.parse(json['longitude'].toString());
+    createdAt = Timestamp.tryParse(json['createdAt']);
+    longitude = double.tryParse(json['longitude']?.toString() ?? '');
     enabledDiveInFuture = json['enabledDiveInFuture'];
     restaurantCost = json['restaurantCost']?.toString();
     deliveryCharge = json['DeliveryCharge'] != null ? DeliveryCharge.fromJson(json['DeliveryCharge']) : null;
     adminCommission = json['adminCommission'] != null ? AdminCommission.fromJson(json['adminCommission']) : null;
     authorProfilePic = json['authorProfilePic'];
     authorName = json['authorName'];
-    phonenumber = json['phonenumber'];
+    phonenumber = json['phonenumber'] ?? json['phoneNumber'] ?? json['phone'];
     if (json['specialDiscount'] != null) {
       specialDiscount = <SpecialDiscount>[];
       json['specialDiscount'].forEach((v) {
@@ -138,22 +140,30 @@ class VendorModel {
       });
     }
     specialDiscountEnable = json['specialDiscountEnable'];
-    coordinates = json['coordinates'];
+    final rawCoords = json['coordinates'];
+    if (rawCoords is GeoPoint) {
+      coordinates = rawCoords;
+    } else if (rawCoords is Map) {
+      final lat = double.tryParse((rawCoords['latitude'] ?? rawCoords['_latitude'])?.toString() ?? '');
+      final lng = double.tryParse((rawCoords['longitude'] ?? rawCoords['_longitude'])?.toString() ?? '');
+      if (lat != null && lng != null) coordinates = GeoPoint(lat, lng);
+    }
     reviewsSum = json['reviewsSum'] ?? 0.0;
     photos = json['photos'] ?? [];
     title = json['title'];
     categoryTitle = json['categoryTitle'] is String ? [] : json['categoryTitle'] ?? [];
-    latitude = double.parse(json['latitude'].toString());
+    latitude = double.tryParse(json['latitude']?.toString() ?? '');
     subscriptionPlanId = json['subscriptionPlanId'];
-    subscriptionExpiryDate = json['subscriptionExpiryDate'];
-    subscriptionPlan = json['subscription_plan'] != null ? SubscriptionPlanModel.fromJson(json['subscription_plan']) : null;
-    subscriptionTotalOrders = json['subscriptionTotalOrders'];
+    subscriptionExpiryDate = Timestamp.tryParse(json['subscriptionExpiryDate']);
+    final rawPlan = json['subscription_plan'] ?? json['subscriptionPlan'];
+    subscriptionPlan = rawPlan != null ? SubscriptionPlanModel.fromJson(rawPlan) : null;
+    subscriptionTotalOrders = json['subscriptionTotalOrders']?.toString();
     isSelfDelivery = json['isSelfDelivery'] ?? false;
-    packagingCharge = json['packagingCharge'] ?? "0";
+    packagingCharge = json['packagingCharge']?.toString() ?? "0";
     menuVersion = json['menuVersion'] is int
         ? json['menuVersion'] as int
         : int.tryParse(json['menuVersion']?.toString() ?? '');
-    menuUpdatedAt = json['menuUpdatedAt'];
+    menuUpdatedAt = Timestamp.tryParse(json['menuUpdatedAt']);
   }
 
   Map<String, dynamic> toJson() {

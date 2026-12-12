@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'dart:convert';
 import 'package:driver/constant/send_notification.dart';
 import 'package:driver/models/conversation_model.dart';
-import 'package:driver/models/inbox_model.dart';
 import 'package:driver/models/user_model.dart';
-
+import 'package:driver/services/api_service.dart';
 import 'package:driver/utils/fire_store_utils.dart';
+import 'package:driver/utils/timestamp.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
@@ -24,6 +24,7 @@ class ChatController extends GetxController {
 
   RxBool isLoading = true.obs;
   RxString orderId = "".obs;
+  RxString threadId = "".obs;
   RxString senderId = "".obs;
   RxString senderName = "".obs;
   RxString senderProfileUrl = "".obs;
@@ -34,22 +35,21 @@ class ChatController extends GetxController {
   RxString chatType = "".obs;
   Rx<UserModel?> receiverUser = UserModel().obs;
   Rx<UserModel> userModel = UserModel().obs;
+  RxList<ConversationModel> messages = <ConversationModel>[].obs;
 
   Future<void> getArgument() async {
-    // if (scrollController.value.hasClients) {
-    //   Timer(const Duration(milliseconds: 500), () => scrollController.value.jumpTo(scrollController.value.position.minScrollExtent));
-    // }
     dynamic argumentData = Get.arguments;
     if (argumentData != null) {
-      orderId.value = argumentData['orderId'];
-      senderId.value = argumentData['senderId'];
-      senderName.value = argumentData['senderName'];
+      orderId.value = argumentData['orderId'] ?? "";
+      threadId.value = argumentData['threadId'] ?? "";
+      senderId.value = argumentData['senderId'] ?? "";
+      senderName.value = argumentData['senderName'] ?? "";
       senderProfileUrl.value = argumentData['senderProfileUrl'] ?? "";
-      receivedId.value = argumentData['receivedId'];
-      receivedName.value = argumentData['receivedName'];
+      receivedId.value = argumentData['receivedId'] ?? "";
+      receivedName.value = argumentData['receivedName'] ?? "";
       receivedProfileUrl.value = argumentData['receivedProfileUrl'] ?? "";
-      token.value = argumentData['token'];
-      chatType.value = argumentData['chatType'];
+      token.value = argumentData['token'] ?? "";
+      chatType.value = argumentData['chatType'] ?? "";
       receiverUser.value = await FireStoreUtils.getUserProfile(receivedId.value);
       await FireStoreUtils.getUserProfile(FireStoreUtils.getCurrentUid()).then((value) {
         if (value?.id != null) {
@@ -57,29 +57,65 @@ class ChatController extends GetxController {
         }
       });
     }
+    await resolveThreadId();
+    await fetchMessages();
     setSeen();
     isLoading.value = false;
   }
 
+  String get _withRole => (receiverUser.value?.role == 'vendor') ? 'vendor' : 'customer';
+
+  Future<String?> resolveThreadId() async {
+    if (threadId.value.isNotEmpty) return threadId.value;
+    if (orderId.value.isEmpty) return null;
+    try {
+      final api = ApiService();
+      final response = await api.post('/chat/threads', {
+        'orderId': orderId.value,
+        'with': _withRole,
+      });
+      if (api.isSuccess(response)) {
+        final decoded = jsonDecode(response.body);
+        final id = decoded is Map ? (decoded['id']?.toString() ?? '') : '';
+        if (id.isNotEmpty) {
+          threadId.value = id;
+          return id;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> fetchMessages() async {
+    final id = await resolveThreadId();
+    if (id == null || id.isEmpty) return;
+    try {
+      final api = ApiService();
+      final response = await api.get('/chat/threads/$id/messages');
+      if (api.isSuccess(response)) {
+        final decoded = jsonDecode(response.body);
+        final List<dynamic> list = decoded is List
+            ? decoded
+            : (decoded is Map && decoded['messages'] is List
+                ? decoded['messages']
+                : (decoded is Map && decoded['data'] is List ? decoded['data'] : []));
+        messages.value = list
+            .whereType<Map<String, dynamic>>()
+            .map((e) => ConversationModel.fromJson(e))
+            .toList();
+      }
+    } catch (_) {}
+  }
+
   Future<void> setSeen() async {
-    FireStoreUtils.setSeenChatForOrder(orderId: orderId.value);
+    final id = await resolveThreadId();
+    if (id == null || id.isEmpty) return;
+    FireStoreUtils.setSeenChatForOrder(orderId: orderId.value, threadId: id);
   }
 
   Future<void> sendMessage(String message, Url? url, String videoThumbnail, String messageType) async {
-    List<String> senderReceiverId = [senderId.value, receivedId.value];
-    InboxModel inboxModel = InboxModel(
-        chatType: chatType.value,
-        senderReceiverId: senderReceiverId,
-        lastSenderId: senderId.value,
-        senderId: senderId.value,
-        receiverId: receivedId.value,
-        createdAt: Timestamp.now(),
-        orderId: orderId.value,
-        lastMessage: messageController.value.text,
-        lastMessageType: messageType,
-        type: 'orderChat');
-
-    FireStoreUtils.addInbox(inboxModel);
+    final id = await resolveThreadId();
+    if (id == null || id.isEmpty) return;
 
     ConversationModel conversationModel = ConversationModel(
         id: const Uuid().v4(),
@@ -103,9 +139,10 @@ class ChatController extends GetxController {
       }
     }
 
-    FireStoreUtils.addChat(conversationModel);
+    messages.insert(0, conversationModel);
+    await FireStoreUtils.addChat(conversationModel, threadId: id);
 
-    SendNotification.sendChatFcmMessage(senderName.value, conversationModel.message.toString(), receiverUser.value?.fcmToken ?? '', {'type': inboxModel.type, 'chatType': inboxModel.chatType});
+    SendNotification.sendChatFcmMessage(senderName.value, conversationModel.message.toString(), receiverUser.value?.fcmToken ?? '', {'type': 'orderChat', 'chatType': chatType.value});
   }
 
   final ImagePicker imagePicker = ImagePicker();

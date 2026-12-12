@@ -10,11 +10,11 @@ class DocumentModel {
 
   DocumentModel.fromJson(Map<String, dynamic> json) {
     backSide = json['backSide'];
-    enable = json['enable'];
+    enable = json['enable'] ?? json['enabled'];
     id = json['id'];
     frontSide = json['frontSide'];
     title = json['title'];
-    expireAt = json['expireAt'];
+    expireAt = json['expireAt'] is bool ? json['expireAt'] : json['expireAt'] != null;
   }
 
   Map<String, dynamic> toJson() {

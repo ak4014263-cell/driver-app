@@ -17,7 +17,6 @@ class BankDetailsController extends GetxController {
 
   @override
   void onInit() {
-    // TODO: implement onInit
     getCurrentUser();
     super.onInit();
   }

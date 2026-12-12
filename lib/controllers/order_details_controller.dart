@@ -7,7 +7,6 @@ class OrderDetailsController extends GetxController {
 
   @override
   void onInit() {
-    // TODO: implement onInit
     getArgument();
     super.onInit();
   }
@@ -53,25 +52,25 @@ class OrderDetailsController extends GetxController {
     totalTaxAmount.value = 0.0;
 
     // ---------------- SUBTOTAL ----------------
-    for (var element in orderModel.value.products!) {
-      final double price = (double.parse(element.discountPrice.toString()) > 0)
-          ? double.parse(element.discountPrice.toString())
-          : double.parse(element.price.toString());
+    for (var element in orderModel.value.products ?? []) {
+      final double discountPrice = double.tryParse(element.discountPrice?.toString() ?? '0') ?? 0.0;
+      final double basePrice = double.tryParse(element.price?.toString() ?? '0') ?? 0.0;
+      final double price = discountPrice > 0 ? discountPrice : basePrice;
 
-      final double qty = double.parse(element.quantity.toString());
-      final double extras = double.parse(element.extrasPrice.toString());
+      final double qty = double.tryParse(element.quantity?.toString() ?? '0') ?? 0.0;
+      final double extras = double.tryParse(element.extrasPrice?.toString() ?? '0') ?? 0.0;
 
       subTotal.value += (price * qty) + (extras * qty);
     }
 
     // ---------------- DISCOUNTS ----------------
-    couponAmount.value = double.parse(orderModel.value.discount.toString());
+    couponAmount.value = double.tryParse(orderModel.value.discount?.toString() ?? '0') ?? 0.0;
 
     if (orderModel.value.specialDiscount != null &&
         orderModel.value.specialDiscount!['special_discount'] != null) {
-      specialDiscountAmount.value = double.parse(
+      specialDiscountAmount.value = double.tryParse(
         orderModel.value.specialDiscount!['special_discount'].toString(),
-      );
+      ) ?? 0.0;
     }
 
     final double totalDiscount =
@@ -85,21 +84,20 @@ class OrderDetailsController extends GetxController {
 
     // ---------------- PRODUCT TAX (AFTER DISCOUNT) ----------------
     if (orderModel.value.taxScope == "product") {
-      for (var element in orderModel.value.products!) {
-        final double price =
-            (double.parse(element.discountPrice.toString()) > 0)
-                ? double.parse(element.discountPrice.toString())
-                : double.parse(element.price.toString());
+      for (var element in orderModel.value.products ?? []) {
+        final double discountPrice = double.tryParse(element.discountPrice?.toString() ?? '0') ?? 0.0;
+        final double basePrice = double.tryParse(element.price?.toString() ?? '0') ?? 0.0;
+        final double price = discountPrice > 0 ? discountPrice : basePrice;
 
-        final double qty = double.parse(element.quantity.toString());
-        final double extras = double.parse(element.extrasPrice.toString());
+        final double qty = double.tryParse(element.quantity?.toString() ?? '0') ?? 0.0;
+        final double extras = double.tryParse(element.extrasPrice?.toString() ?? '0') ?? 0.0;
 
         final double itemAmount = (price * qty) + (extras * qty);
 
         final double discountedItemAmount =
             itemAmount - (itemAmount * discountRatio);
 
-        for (var taxElement in element.taxSetting!) {
+        for (var taxElement in element.taxSetting ?? []) {
           if (taxElement.type == "fix") {
             productTaxAmount.value += Constant.calculateTax(
                   amount: discountedItemAmount.toString(),
@@ -128,14 +126,15 @@ class OrderDetailsController extends GetxController {
 
     // ---------------- CHARGES ----------------
     deliveryCharges.value =
-        double.parse(orderModel.value.deliveryCharge.toString());
+        double.tryParse(orderModel.value.deliveryCharge?.toString() ?? '0.0') ?? 0.0;
 
-    deliveryTips.value = double.parse(orderModel.value.tipAmount.toString());
+    deliveryTips.value =
+        double.tryParse(orderModel.value.tipAmount?.toString() ?? '0.0') ?? 0.0;
 
     packagingCharge.value =
-        double.parse(orderModel.value.vendor!.packagingCharge.toString());
+        double.tryParse(orderModel.value.vendor?.packagingCharge?.toString() ?? '0.0') ?? 0.0;
 
-    platformFee.value = double.parse(orderModel.value.platformFee ?? '0.0');
+    platformFee.value = double.tryParse(orderModel.value.platformFee ?? '0.0') ?? 0.0;
 
     // ---------------- DELIVERY TAX ----------------
     if (orderModel.value.takeAway != true &&
@@ -175,16 +174,21 @@ class OrderDetailsController extends GetxController {
         packagingTaxAmount.value +
         platformTaxAmount.value;
 
-    // ---------------- FINAL TOTAL (GST excluded) ----------------
-    if (orderModel.value.paymentMethod == 'cod') {
+    // ---------------- FINAL TOTAL ----------------
+    if (orderModel.value.paymentMethod?.toLowerCase() == 'cod') {
       if (orderModel.value.isFreeDelivery == false) {
         totalAmount.value = (subTotal.value - totalDiscount) +
             deliveryCharges.value +
             deliveryTips.value +
             packagingCharge.value +
-            platformFee.value;
+            platformFee.value +
+            totalTaxAmount.value;
       } else {
-        totalAmount.value = (subTotal.value - totalDiscount) + packagingCharge.value + platformFee.value;
+        totalAmount.value = (subTotal.value - totalDiscount) +
+            deliveryTips.value +
+            packagingCharge.value +
+            platformFee.value +
+            totalTaxAmount.value;
       }
     } else {
       totalAmount.value = deliveryCharges.value + deliveryTips.value;

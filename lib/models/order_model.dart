@@ -1,4 +1,5 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:driver/constant/constant.dart';
+import 'package:driver/utils/timestamp.dart';
 import 'package:driver/models/cart_product_model.dart';
 import 'package:driver/models/cashbackModel.dart';
 import 'package:driver/models/driver_cashback_model.dart';
@@ -43,6 +44,12 @@ class OrderModel {
   bool? isPosOrder;
   String? taxScope;
   String? platformFee;
+  String? offerId;
+  /// Finer step text from the backend (Order Ready, Driver at Restaurant, ...). Status stays the same.
+  String? stageLabel;
+  bool reachedRestaurant = false;
+  bool orderReady = false;
+  bool handedOver = false;
   OrderModel(
       {this.address,
         this.status,
@@ -76,37 +83,72 @@ class OrderModel {
         this.isFreeDelivery,
         this.driverDeliveryTax,
         this.packagingTax,
-        this.platformTax,this.taxScope, this.platformFee,this.isPosOrder});
+        this.platformTax,this.taxScope, this.platformFee,this.isPosOrder,this.offerId});
+
+  static const Map<String, String> _statusMap = {
+    'DRIVER_PENDING': Constant.driverPending,
+    'DRIVER_ACCEPTED': Constant.driverAccepted,
+    'ORDER_SHIPPED': Constant.orderShipped,
+    'IN_TRANSIT': Constant.orderInTransit,
+    'ORDER_COMPLETED': Constant.orderCompleted,
+    'ORDER_CANCELLED': Constant.orderCancelled,
+    'ORDER_REJECTED': Constant.orderRejected,
+    'DRIVER_REJECTED': Constant.driverRejected,
+    'NO_RIDER': Constant.noRiderAvailable,
+    'ORDER_PLACED': Constant.orderPlaced,
+    'ORDER_ACCEPTED': Constant.orderAccepted,
+  };
+
+  static String? _normalizeStatus(dynamic raw) {
+    final s = raw?.toString();
+    if (s == null) return null;
+    return _statusMap[s] ?? s;
+  }
 
   OrderModel.fromJson(Map<String, dynamic> json) {
     address = json['address'] != null ? ShippingAddress.fromJson(json['address']) : null;
-    status = json['status'];
+    status = _normalizeStatus(json['status']);
+    stageLabel = json['stageLabel']?.toString();
+    final pd = json['partnerData'];
+    if (pd is Map) {
+      reachedRestaurant = pd['reachedAt'] != null;
+      orderReady = pd['readyAt'] != null;
+      handedOver = pd['handoverAt'] != null;
+    }
     couponId = json['couponId'];
-    vendorID = json['vendorID'];
-    driverID = json['driverID'];
-    discount = json['discount'];
-    authorID = json['authorID'];
+    vendorID = json['vendorID'] ?? json['vendorId'];
+    driverID = json['driverID'] ?? json['driverId'];
+    discount = json['discount'] is num
+        ? json['discount']
+        : num.tryParse(json['discount']?.toString() ?? '');
+    authorID = json['authorID'] ?? json['customerId'];
     estimatedTimeToPrepare = json['estimatedTimeToPrepare'];
-    createdAt = json['createdAt'];
-    triggerDelivery = json['triggerDelevery'] ?? Timestamp.now();
-    paymentMethod = json['payment_method'];
-    if (json['products'] != null) {
+    createdAt = Timestamp.tryParse(json['createdAt']);
+    triggerDelivery = Timestamp.tryParse(json['triggerDelevery'] ?? json['triggerDelivery']) ?? Timestamp.now();
+    paymentMethod = json['payment_method'] ?? json['paymentMethod'];
+    final rawProducts = json['products'] ?? json['items'];
+    if (rawProducts is List) {
       products = <CartProductModel>[];
-      json['products'].forEach((v) {
-        products!.add(CartProductModel.fromJson(v));
-      });
+      for (final v in rawProducts) {
+        if (v is Map<String, dynamic>) {
+          products!.add(CartProductModel.fromJson(v));
+        }
+      }
     }
     adminCommissionType = json['adminCommissionType'];
     vendor = json['vendor'] != null ? VendorModel.fromJson(json['vendor']) : null;
     id = json['id'];
-    adminCommission = json['adminCommission'];
+    adminCommission = json['adminCommission']?.toString();
     couponCode = json['couponCode'];
     specialDiscount = json['specialDiscount'];
-    deliveryCharge = json['deliveryCharge'].toString().isEmpty ? "0.0" : json['deliveryCharge'] ?? '0.0';
-    scheduleTime = json['scheduleTime'];
-    tipAmount = json['tip_amount'].toString().isEmpty ? "0.0" : json['tip_amount'] ?? "0.0";
+    final rawDeliveryCharge = json['deliveryCharge']?.toString() ?? '';
+    deliveryCharge = rawDeliveryCharge.isEmpty ? '0.0' : rawDeliveryCharge;
+    scheduleTime = Timestamp.tryParse(json['scheduleTime']);
+    final rawTip = (json['tip_amount'] ?? json['tipAmount'])?.toString() ?? '';
+    tipAmount = rawTip.isEmpty ? '0.0' : rawTip;
     notes = json['notes'];
-    author = json['author'] != null ? UserModel.fromJson(json['author']) : null;
+    final rawAuthor = json['author'] ?? json['customer'];
+    author = rawAuthor != null ? UserModel.fromJson(rawAuthor) : null;
     driver = json['driver'] != null ? UserModel.fromJson(json['driver']) : null;
     takeAway = json['takeAway'];
     rejectedByDrivers = json['rejectedByDrivers'] ?? [];
@@ -139,8 +181,9 @@ class OrderModel {
       });
     }
     taxScope = json['taxScope'];
-    platformFee = json['platformFee'];
+    platformFee = json['platformFee']?.toString();
     isPosOrder = json['isPosOrder'] ?? false;
+    offerId = json['offerId']?.toString();
   }
 
   Map<String, dynamic> toJson() {
@@ -155,8 +198,8 @@ class OrderModel {
     data['discount'] = discount;
     data['authorID'] = authorID;
     data['estimatedTimeToPrepare'] = estimatedTimeToPrepare;
-    data['createdAt'] = createdAt;
-    data['triggerDelivery'] = triggerDelivery;
+    data['createdAt'] = createdAt?.toJson();
+    data['triggerDelivery'] = triggerDelivery?.toJson();
     data['payment_method'] = paymentMethod;
     if (products != null) {
       data['products'] = products!.map((v) => v.toJson()).toList();
@@ -170,7 +213,7 @@ class OrderModel {
     data['couponCode'] = couponCode;
     data['specialDiscount'] = specialDiscount;
     data['deliveryCharge'] = deliveryCharge;
-    data['scheduleTime'] = scheduleTime;
+    data['scheduleTime'] = scheduleTime?.toJson();
     data['tip_amount'] = tipAmount;
     data['notes'] = notes;
     if (author != null) {
@@ -199,6 +242,9 @@ class OrderModel {
     data['taxScope'] = taxScope;
     data['platformFee'] = platformFee;
     data['isPosOrder'] = isPosOrder ?? false;
+    if (offerId != null) {
+      data['offerId'] = offerId;
+    }
     return data;
   }
 }

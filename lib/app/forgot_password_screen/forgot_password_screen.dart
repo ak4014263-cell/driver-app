@@ -24,7 +24,7 @@ class ForgotPasswordScreen extends StatelessWidget {
             appBar: AppBar(
               backgroundColor: themeChange.getThem() ? AppThemeData.surfaceDark : AppThemeData.surface,
             ),
-            body: Padding(
+            body: SingleChildScrollView(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -34,7 +34,9 @@ class ForgotPasswordScreen extends StatelessWidget {
                     style: TextStyle(color: themeChange.getThem() ? AppThemeData.grey50 : AppThemeData.grey900, fontSize: 22, fontFamily: AppThemeData.semiBold),
                   ),
                   TranslatedText(
-                    "No worries!! We’ll send you reset instructions",
+                    controller.otpSent.value
+                        ? "Enter the 6-digit code we e-mailed you and choose a new password."
+                        : "No worries!! We will e-mail you a code to reset your password",
                     style: TextStyle(color: themeChange.getThem() ? AppThemeData.grey400 : AppThemeData.grey500, fontSize: 16, fontFamily: AppThemeData.regular),
                   ),
                   const SizedBox(
@@ -44,6 +46,7 @@ class ForgotPasswordScreen extends StatelessWidget {
                     title: 'Email Address',
                     controller: controller.emailEditingController.value,
                     hintText: 'Enter email address',
+                    enable: !controller.otpSent.value,
                     prefix: Padding(
                       padding: const EdgeInsets.all(12),
                       child: SvgPicture.asset(
@@ -55,6 +58,68 @@ class ForgotPasswordScreen extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (controller.otpSent.value) ...[
+                    TextFieldWidget(
+                      title: 'Reset code',
+                      controller: controller.otpEditingController.value,
+                      hintText: 'Enter 6-digit code',
+                      textInputType: TextInputType.number,
+                    ),
+                    TextFieldWidget(
+                      title: 'New Password',
+                      controller: controller.newPasswordEditingController.value,
+                      hintText: 'Enter new password',
+                      obscureText: controller.passwordVisible.value,
+                      prefix: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: SvgPicture.asset(
+                          "assets/icons/ic_lock.svg",
+                          colorFilter: ColorFilter.mode(
+                            themeChange.getThem() ? AppThemeData.grey300 : AppThemeData.grey600,
+                            BlendMode.srcIn,
+                          ),
+                        ),
+                      ),
+                      suffix: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: InkWell(
+                          onTap: () {
+                            controller.passwordVisible.value = !controller.passwordVisible.value;
+                          },
+                          child: controller.passwordVisible.value
+                              ? SvgPicture.asset(
+                                  "assets/icons/ic_password_show.svg",
+                                  colorFilter: ColorFilter.mode(
+                                    themeChange.getThem() ? AppThemeData.grey300 : AppThemeData.grey600,
+                                    BlendMode.srcIn,
+                                  ),
+                                )
+                              : SvgPicture.asset(
+                                  "assets/icons/ic_password_close.svg",
+                                  colorFilter: ColorFilter.mode(
+                                    themeChange.getThem() ? AppThemeData.grey300 : AppThemeData.grey600,
+                                    BlendMode.srcIn,
+                                  ),
+                                ),
+                        ),
+                      ),
+                    ),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: () {
+                          controller.forgotPassword();
+                        },
+                        child: TranslatedText(
+                          "Resend code",
+                          style: TextStyle(
+                            color: AppThemeData.driverApp300,
+                            fontFamily: AppThemeData.medium,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                   const SizedBox(
                     height: 32,
                   ),
@@ -63,7 +128,9 @@ class ForgotPasswordScreen extends StatelessWidget {
             ),
             bottomNavigationBar: InkWell(
               onTap: () {
-                if (controller.emailEditingController.value.text.isEmpty) {
+                if (controller.otpSent.value) {
+                  controller.resetPassword();
+                } else if (controller.emailEditingController.value.text.isEmpty) {
                   ShowToastDialog.showToast("Please enter valid email");
                 } else {
                   controller.forgotPassword();
@@ -75,7 +142,7 @@ class ForgotPasswordScreen extends StatelessWidget {
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 16),
                   child: TranslatedText(
-                    "Forgot Password",
+                    controller.otpSent.value ? "Reset Password" : "Send reset code",
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: themeChange.getThem() ? AppThemeData.grey50 : AppThemeData.grey50,

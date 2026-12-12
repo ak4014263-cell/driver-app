@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:developer';
+import 'dart:typed_data';
 import 'package:driver/app/chat_screens/chat_screen.dart';
 import 'package:driver/app/dash_board_screen/dash_board_screen.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/controllers/dash_board_controller.dart';
+import 'package:driver/controllers/home_controller.dart';
 import 'package:driver/models/user_model.dart';
 import 'package:driver/services/audio_player_service.dart';
 import 'package:driver/utils/fire_store_utils.dart';
@@ -14,7 +16,8 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:get/get.dart';
 import 'package:driver/firebase_options.dart';
 
-const String kOrderAlertChannelId = 'tangzo_order_alerts';
+/// New channel id: Android keeps a channel's sound forever, so the loud bell needs a fresh channel.
+const String kOrderAlertChannelId = 'tangzo_order_alerts_bell';
 
 bool _isOrderRingtoneMessage(RemoteMessage message) {
   final type = (message.data['type']?.toString() ?? '').toLowerCase();
@@ -54,20 +57,24 @@ Future<void> firebaseMessageBackgroundHandle(RemoteMessage message) async {
       id: DateTime.now().millisecondsSinceEpoch ~/ 1000,
       title: title,
       body: body,
-      notificationDetails: const NotificationDetails(
+      notificationDetails: NotificationDetails(
         android: AndroidNotificationDetails(
           kOrderAlertChannelId,
           'Tangzo Order Alerts',
-          channelDescription: 'High-priority order alerts with sound',
+          channelDescription: 'High-priority order alerts with a bell',
           importance: Importance.max,
           priority: Priority.max,
           playSound: true,
           enableVibration: true,
+          sound: const RawResourceAndroidNotificationSound('order_bell'),
           category: AndroidNotificationCategory.alarm,
           visibility: NotificationVisibility.public,
           icon: '@mipmap/launcher_icon',
+          // FLAG_INSISTENT: keep ringing until the driver reacts or the offer time is over.
+          additionalFlags: Int32List.fromList(<int>[4]),
+          timeoutAfter: 70000,
         ),
-        iOS: DarwinNotificationDetails(
+        iOS: const DarwinNotificationDetails(
           presentAlert: true,
           presentBadge: true,
           presentSound: true,
@@ -81,13 +88,14 @@ Future<void> firebaseMessageBackgroundHandle(RemoteMessage message) async {
 }
 
 Future<void> _ensureOrderAlertChannel(FlutterLocalNotificationsPlugin plugin) async {
-  const channel = AndroidNotificationChannel(
+  final channel = AndroidNotificationChannel(
     kOrderAlertChannelId,
     'Tangzo Order Alerts',
-    description: 'High-priority order alerts with sound',
+    description: 'High-priority order alerts with a bell',
     importance: Importance.max,
     playSound: true,
     enableVibration: true,
+    sound: const RawResourceAndroidNotificationSound('order_bell'),
   );
   await plugin
       .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
@@ -143,6 +151,18 @@ class NotificationService {
       );
       await _ensureOrderAlertChannel(flutterLocalNotificationsPlugin);
       setupInteractedMessage();
+      // The alert shown while the app was closed belongs to the background engine: if the app was opened by
+      // tapping it, open that order now.
+      final launch = await flutterLocalNotificationsPlugin.getNotificationAppLaunchDetails();
+      final payload = launch?.notificationResponse?.payload;
+      if (launch?.didNotificationLaunchApp == true && payload != null) {
+        try {
+          final data = jsonDecode(payload);
+          Future<void>.delayed(const Duration(seconds: 3), () {
+            handleMessageClick(type: (data['type'] ?? '').toString(), role: (data['chatType'] ?? '').toString(), orderId: (data['orderId'] ?? '').toString(), senderId: (data['senderId'] ?? '').toString());
+          });
+        } catch (_) {}
+      }
     }
   }
 
@@ -177,6 +197,21 @@ class NotificationService {
         "token": customer.fcmToken,
         "chatType": Constant.userRoleDriver,
       });
+    } else if (uid.isNotEmpty &&
+        ((orderId ?? '').isNotEmpty ||
+            type == 'order_ready' ||
+            type == 'order_handover' ||
+            type == 'driver_accepted' ||
+            type == 'order_cancelled' ||
+            type == 'new_delivery_order' ||
+            type == 'order_status_updated')) {
+      DashBoardController controller = Get.put(DashBoardController());
+      controller.drawerIndex.value = 0;
+      Get.offAll(DashBoardScreen());
+      // Load the order that this notification is about, so it is on screen when the app opens.
+      if (Get.isRegistered<HomeController>()) {
+        Get.find<HomeController>().getDriver();
+      }
     }
   }
 
@@ -185,6 +220,10 @@ class NotificationService {
       log("::::::::::::onMessage:::::::::::::::::");
       if (_isOrderRingtoneMessage(message)) {
         await AudioPlayerService.playSound(true);
+        // Show the new order on screen right away instead of waiting for the next refresh.
+        if (Get.isRegistered<HomeController>()) {
+          Get.find<HomeController>().getDriver();
+        }
       }
       if (message.notification != null) {
         log(message.notification.toString());

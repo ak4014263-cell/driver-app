@@ -1,12 +1,18 @@
+import 'dart:convert';
 import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/models/user_model.dart';
+import 'package:driver/services/api_service.dart';
 import 'package:driver/utils/fire_store_utils.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 class ForgotPasswordController extends GetxController {
   Rx<TextEditingController> emailEditingController = TextEditingController().obs;
+  Rx<TextEditingController> otpEditingController = TextEditingController().obs;
+  Rx<TextEditingController> newPasswordEditingController = TextEditingController().obs;
+
+  RxBool otpSent = false.obs;
+  RxBool passwordVisible = true.obs;
 
   Future<void> forgotPassword() async {
     final email = emailEditingController.value.text.trim().toLowerCase();
@@ -30,18 +36,69 @@ class ForgotPasswordController extends GetxController {
         return;
       }
 
-      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+      final api = ApiService();
+      final response = await api.post(
+        '/auth/forgot-password',
+        {'email': email},
+        needsAuth: false,
+      );
       ShowToastDialog.closeLoader();
-      ShowToastDialog.showToast('${'Reset Password link sent your'.tr} $email ${'email'.tr}');
-      Get.back();
-    } on FirebaseAuthException catch (e) {
-      ShowToastDialog.closeLoader();
-      if (e.code == 'user-not-found') {
-        ShowToastDialog.showToast('No user found for that email.');
-      } else if (e.code == 'invalid-email') {
-        ShowToastDialog.showToast('Invalid Email.');
+      if (api.isSuccess(response)) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map && decoded['ok'] == false) {
+          ShowToastDialog.showToast(decoded['message']?.toString() ?? 'Unable to send recovery OTP.');
+          return;
+        }
+        otpSent.value = true;
+        final msg = decoded is Map && decoded['message'] != null
+            ? decoded['message'].toString()
+            : 'A reset code was sent to your e-mail.';
+        ShowToastDialog.showToast(msg);
       } else {
-        ShowToastDialog.showToast(e.message ?? 'Something went wrong');
+        ShowToastDialog.showToast(api.getErrorMessage(response));
+      }
+    } catch (e) {
+      ShowToastDialog.closeLoader();
+      ShowToastDialog.showToast('Something went wrong');
+    }
+  }
+
+  Future<void> resetPassword() async {
+    final email = emailEditingController.value.text.trim().toLowerCase();
+    final otp = otpEditingController.value.text.trim();
+    final newPassword = newPasswordEditingController.value.text;
+
+    if (email.isEmpty) {
+      ShowToastDialog.showToast("Please enter a valid email.");
+      return;
+    }
+    if (otp.length != 6) {
+      ShowToastDialog.showToast("Please enter the 6-digit code.");
+      return;
+    }
+    if (newPassword.length < 8) {
+      ShowToastDialog.showToast("New password must be at least 8 characters.");
+      return;
+    }
+
+    try {
+      ShowToastDialog.showLoader("Please wait");
+      final api = ApiService();
+      final response = await api.post(
+        '/auth/reset-password',
+        {
+          'email': email,
+          'otp': otp,
+          'newPassword': newPassword,
+        },
+        needsAuth: false,
+      );
+      ShowToastDialog.closeLoader();
+      if (api.isSuccess(response)) {
+        ShowToastDialog.showToast('Password reset successfully'.tr);
+        Get.back();
+      } else {
+        ShowToastDialog.showToast(api.getErrorMessage(response));
       }
     } catch (e) {
       ShowToastDialog.closeLoader();

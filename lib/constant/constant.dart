@@ -2,30 +2,32 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:driver/utils/timestamp.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
+import 'package:driver/services/api_service.dart';
 import 'package:driver/models/currency_model.dart';
 import 'package:driver/models/language_model.dart';
 import 'package:driver/models/mail_setting.dart';
 import 'package:driver/models/tax_model.dart';
 import 'package:driver/models/user_model.dart';
 import 'package:driver/models/zone_model.dart';
+import 'package:driver/services/api_config_driver.dart';
 import 'package:driver/themes/app_them_data.dart';
 import 'package:driver/utils/preferences.dart';
 import 'package:driver/widget/permission_dialog.dart';
 import 'package:driver/widget/translated_text.dart';
-import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart';
+import 'package:mime/mime.dart';
 import 'package:intl/intl.dart';
 import 'package:location/location.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
-import 'package:mailer/mailer.dart';
-import 'package:mailer/smtp_server.dart';
 
 class Constant {
   static String userRoleDriver = 'driver';
@@ -274,12 +276,33 @@ class Constant {
 
   static Future<String> uploadUserImageToFireStorage(
       File image, String filePath, String fileName) async {
-    Reference upload =
-        FirebaseStorage.instance.ref().child('$filePath/$fileName');
-    UploadTask uploadTask = upload.putFile(image);
-    var downloadUrl =
-        await (await uploadTask.whenComplete(() {})).ref.getDownloadURL();
-    return downloadUrl.toString();
+    final token = Preferences.getString(Preferences.accessToken);
+    final request = http.MultipartRequest(
+      'POST',
+      Uri.parse('${ApiConfig.baseUrl}${ApiConfig.upload}'),
+    );
+    if (token.isNotEmpty) {
+      request.headers['Authorization'] = 'Bearer $token';
+    }
+    request.fields['folder'] = filePath;
+    final mimeType = lookupMimeType(image.path) ?? 'image/jpeg';
+    request.files.add(
+      await http.MultipartFile.fromPath(
+        'file',
+        image.path,
+        filename: fileName,
+        contentType: MediaType.parse(mimeType),
+      ),
+    );
+    final streamed = await request.send();
+    final response = await http.Response.fromStream(streamed);
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      final data = jsonDecode(response.body);
+      if (data is Map && data['url'] != null) {
+        return data['url'].toString();
+      }
+    }
+    throw Exception('Upload failed with status ${response.statusCode}');
   }
 
   static Future<void> makePhoneCall(String phoneNumber) async {
@@ -490,49 +513,23 @@ class Constant {
     return (crossings % 2 != 0);
   }
 
-  static final smtpServer = SmtpServer(mailSettings!.host.toString(),
-      username: mailSettings!.userName.toString(),
-      password: mailSettings!.password.toString(),
-      port: 465,
-      ignoreBadCertificate: false,
-      ssl: true,
-      allowInsecure: true);
-
-  static Future<void> sendMail(
-      {String? subject,
-      String? body,
-      bool? isAdmin = false,
-      List<dynamic>? recipients}) async {
-    // Create our message.
-    print("mailSettings :: ${mailSettings?.toJson()}");
-    if (isAdmin == true) {
-      recipients!.add(mailSettings!.userName.toString());
-    }
-    final message = Message()
-      ..from = Address(
-          mailSettings!.userName.toString(), mailSettings!.fromName.toString())
-      ..recipients = recipients!
-      ..subject = subject
-      ..text = body
-      ..html = body;
-
+  /// Sends an e-mail through the server (the SMTP account saved in the admin panel). The password never reaches the app.
+  static Future<void> sendMail({String? subject, String? body, bool? isAdmin = false, List<dynamic>? recipients}) async {
     try {
-      final sendReport = await send(message, smtpServer);
-      print('Message sent: $sendReport');
-    } on MailerException catch (e) {
-      print(e);
-      print('Message not sent.');
-      for (var p in e.problems) {
-        print('Problem: ${p.code}: ${p.msg}');
+      final api = ApiService();
+      final response = await api.post('/mail/send', {
+        'subject': subject ?? '',
+        'body': body ?? '',
+        'recipients': (recipients ?? []).map((e) => e.toString()).toList(),
+        'isAdmin': isAdmin == true,
+      });
+      if (!api.isSuccess(response)) {
+        print('Message not sent: ${response.statusCode} ${response.body}');
       }
+    } catch (e) {
+      print('Message not sent: $e');
     }
-
-    // var connection = PersistentConnection(smtpServer);
-    //
-    // // Send the first message
-    // await connection.send(message);
   }
-
   static Uri createCoordinatesUrl(double latitude, double longitude,
       [String? label]) {
     Uri uri;

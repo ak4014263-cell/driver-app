@@ -1,4 +1,4 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:driver/utils/timestamp.dart';
 
 class CurrencyModel {
   Timestamp? createdAt;
@@ -14,15 +14,16 @@ class CurrencyModel {
   CurrencyModel({this.createdAt, this.symbol, this.code, this.enable, this.symbolAtRight, this.name, this.decimalDigits, this.id, this.updatedAt});
 
   CurrencyModel.fromJson(Map<String, dynamic> json) {
-    createdAt = json['createdAt'];
+    createdAt = Timestamp.tryParse(json['createdAt']);
     symbol = json['symbol'];
     code = json['code'];
-    enable = json['enable'];
+    enable = json['enable'] ?? json['isActive'];
     symbolAtRight = json['symbolAtRight'];
     name = json['name'];
-    decimalDigits = json['decimal_degits'] != null ? (json['decimal_degits'] is num ? (json['decimal_degits'] as num).toInt() : int.tryParse(json['decimal_degits'].toString()) ?? 0) : 0;
+    final rawDigits = json['decimal_degits'] ?? json['decimalDigits'];
+    decimalDigits = rawDigits != null ? (rawDigits is num ? rawDigits.toInt() : int.tryParse(rawDigits.toString()) ?? 0) : 0;
     id = json['id'];
-    updatedAt = json['updatedAt'];
+    updatedAt = Timestamp.tryParse(json['updatedAt']);
   }
 
   Map<String, dynamic> toJson() {

@@ -1,4 +1,4 @@
-import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:driver/utils/timestamp.dart';
 import 'package:driver/app/order_list_screen/order_details_screen.dart';
 import 'package:driver/app/wallet_screen/payment_list_screen.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
@@ -652,37 +652,47 @@ class WalletScreen extends StatelessWidget {
                           textColor: AppThemeData.grey50,
                           fontSizes: 16,
                           onPress: () async {
-                            if (controller.amountTextFieldController.value.text.isEmpty) {
+                            final enteredAmount = double.tryParse(controller.amountTextFieldController.value.text);
+                            final minAmount = double.tryParse(Constant.minimumAmountToWithdrawal) ?? 0.0;
+                            if (controller.amountTextFieldController.value.text.isEmpty || enteredAmount == null || enteredAmount <= 0) {
                               ShowToastDialog.showToast("Please enter amount");
-                            } else if (double.parse(Constant.minimumAmountToWithdrawal) > double.parse(controller.amountTextFieldController.value.text)) {
+                            } else if (minAmount > enteredAmount) {
                               ShowToastDialog.showToast("${'Withdraw amount must be greater or equal to'.tr} ${Constant.amountShow(amount: Constant.minimumAmountToWithdrawal)}");
                             } else {
                               if (controller.isWithdrawBTnEnabled.value == true) {
                                 controller.isWithdrawBTnEnabled.value = false;
-                                WithdrawalModel withdrawHistory = WithdrawalModel(
-                                  amount: controller.amountTextFieldController.value.text,
-                                  driverID: controller.userModel.value.id,
-                                  paymentStatus: "Pending",
-                                  paidDate: Timestamp.now(),
-                                  id: Constant.getUuid(),
-                                  note: controller.noteTextFieldController.value.text,
-                                  withdrawMethod: controller.selectedValue.value == 0
-                                      ? "bank"
-                                      : controller.selectedValue.value == 1
-                                          ? "flutterwave"
-                                          : controller.selectedValue.value == 2
-                                              ? "paypal"
-                                              : controller.selectedValue.value == 3
-                                                  ? "razorpay"
-                                                  : "stripe",
-                                );
-                                await FireStoreUtils.withdrawWalletAmount(withdrawHistory);
-                                await FireStoreUtils.updateUserWallet(amount: "-${controller.amountTextFieldController.value.text}", userId: FireStoreUtils.getCurrentUid()).then((value) {
-                                  Get.back();
-                                  FireStoreUtils.sendPayoutMail(amount: controller.amountTextFieldController.value.text, payoutrequestid: withdrawHistory.id.toString());
-                                  controller.getWalletTransaction();
-                                });
-                                controller.isWithdrawBTnEnabled.value = true;
+                                try {
+                                  WithdrawalModel withdrawHistory = WithdrawalModel(
+                                    amount: controller.amountTextFieldController.value.text,
+                                    driverID: controller.userModel.value.id,
+                                    paymentStatus: "Pending",
+                                    paidDate: Timestamp.now(),
+                                    id: Constant.getUuid(),
+                                    note: controller.noteTextFieldController.value.text,
+                                    withdrawMethod: controller.selectedValue.value == 0
+                                        ? "bank"
+                                        : controller.selectedValue.value == 1
+                                            ? "flutterwave"
+                                            : controller.selectedValue.value == 2
+                                                ? "paypal"
+                                                : controller.selectedValue.value == 3
+                                                    ? "razorpay"
+                                                    : "stripe",
+                                  );
+                                  final ok = await FireStoreUtils.withdrawWalletAmount(withdrawHistory);
+                                  if (ok) {
+                                    Get.back();
+                                    FireStoreUtils.sendPayoutMail(
+                                      amount: controller.amountTextFieldController.value.text,
+                                      payoutrequestid: withdrawHistory.id.toString(),
+                                    );
+                                    controller.getWalletTransaction();
+                                  } else {
+                                    ShowToastDialog.showToast("Withdrawal failed. Please try again.");
+                                  }
+                                } finally {
+                                  controller.isWithdrawBTnEnabled.value = true;
+                                }
                               }
                             }
                           },
@@ -741,7 +751,7 @@ class WalletScreen extends StatelessWidget {
                               ),
                             ),
                             TranslatedText(
-                              "(${transactionModel.withdrawMethod!.capitalizeString()})",
+                              "(${transactionModel.withdrawMethod?.capitalizeString() ?? ''})",
                               style: TextStyle(
                                 fontSize: 14,
                                 fontFamily: AppThemeData.medium,

@@ -1,4 +1,4 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:driver/utils/timestamp.dart';
 
 class WalletTransactionModel {
   String? userId;
@@ -27,13 +27,13 @@ class WalletTransactionModel {
 
   WalletTransactionModel.fromJson(Map<String, dynamic> json) {
     id = json['id'];
-    userId = json['user_id'];
-    paymentMethod = json['payment_method'];
-    amount = double.parse("${json['amount'] ?? 0.0}");
-    isTopup = json['isTopUp'];
-    orderId = json['order_id'];
-    paymentStatus = json['payment_status'];
-    date = json['date'];
+    userId = json['user_id'] ?? json['userId'];
+    paymentMethod = json['payment_method'] ?? json['paymentMethod'];
+    amount = double.tryParse("${json['amount'] ?? 0.0}") ?? 0.0;
+    isTopup = json['isTopUp'] ?? json['isTopup'];
+    orderId = json['order_id'] ?? json['orderId'];
+    paymentStatus = json['payment_status'] ?? json['paymentStatus'];
+    date = Timestamp.tryParse(json['date'] ?? json['createdAt']);
     transactionUser = json['transactionUser'] ?? 'customer';
     note = json['note'] ?? 'Wallet Top-up';
   }
@@ -47,7 +47,7 @@ class WalletTransactionModel {
     data['isTopUp'] = isTopup;
     data['order_id'] = orderId;
     data['payment_status'] = paymentStatus;
-    data['date'] = date;
+    data['date'] = date?.toJson();
     data['transactionUser'] = transactionUser;
     data['note'] = note;
     return data;

@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:developer';
 import 'dart:io';
-import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:driver/utils/timestamp.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/controllers/cashfree_service_controller.dart';
@@ -80,7 +80,6 @@ class WalletController extends GetxController {
 
   @override
   void onInit() {
-    // TODO: implement onInit
     getPaymentSettings();
     getWalletTransaction();
     super.onInit();
@@ -105,54 +104,68 @@ class WalletController extends GetxController {
   Rx<PayMongo> payMongoModel = PayMongo().obs;
   Rx<Cashfree> cashfreeModel = Cashfree().obs;
 
+  T? _decodePref<T>(String key, T Function(Map<String, dynamic>) fromJson) {
+    final raw = Preferences.getString(key);
+    if (raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        return fromJson(decoded);
+      }
+    } catch (e) {
+      log('Failed to decode payment setting $key: $e');
+    }
+    return null;
+  }
+
   Future<void> getPaymentSettings() async {
     isLoadingPayment.value = true;
-    await FireStoreUtils.getPaymentSettingsData().then(
-      (value) {
-        payFastModel.value = PayFastModel.fromJson(jsonDecode(Preferences.getString(Preferences.payFastSettings)));
-        mercadoPagoModel.value = MercadoPagoModel.fromJson(jsonDecode(Preferences.getString(Preferences.mercadoPago)));
-        payPalModel.value = PayPalModel.fromJson(jsonDecode(Preferences.getString(Preferences.paypalSettings)));
-        stripeModel.value = StripeModel.fromJson(jsonDecode(Preferences.getString(Preferences.stripeSettings)));
-        flutterWaveModel.value = FlutterWaveModel.fromJson(jsonDecode(Preferences.getString(Preferences.flutterWave)));
-        payStackModel.value = PayStackModel.fromJson(jsonDecode(Preferences.getString(Preferences.payStack)));
-        paytmModel.value = PaytmModel.fromJson(jsonDecode(Preferences.getString(Preferences.paytmSettings)));
-        razorPayModel.value = RazorPayModel.fromJson(jsonDecode(Preferences.getString(Preferences.razorpaySettings)));
-        midTransModel.value = MidTrans.fromJson(jsonDecode(Preferences.getString(Preferences.midTransSettings)));
-        orangeMoneyModel.value = OrangeMoney.fromJson(jsonDecode(Preferences.getString(Preferences.orangeMoneySettings)));
-        xenditModel.value = Xendit.fromJson(jsonDecode(Preferences.getString(Preferences.xenditSettings)));
-        mtnMomoModel.value = MtnMomo.fromJson(jsonDecode(Preferences.getString(Preferences.mtnMomoSettings)));
-        phonePeModel.value = PhonePe.fromJson(jsonDecode(Preferences.getString(Preferences.phonePaySettings)));
-        instamojoModel.value = Instamojo.fromJson(jsonDecode(Preferences.getString(Preferences.instamojoSettings)));
-        foloosiModel.value = Foloosi.fromJson(jsonDecode(Preferences.getString(Preferences.foloosiSettings)));
-        payMongoModel.value = PayMongo.fromJson(jsonDecode(Preferences.getString(Preferences.payMongoSettings)));
-        final cashFreePref = Preferences.getString(Preferences.cashFreeSettings);
-        if (cashFreePref.isNotEmpty) {
-          cashfreeModel.value = Cashfree.fromJson(jsonDecode(cashFreePref));
-        }
-        if (cashfreeModel.value.enable == true) {
-          selectedPaymentMethod.value = "cashfree";
-        } else if (payStackModel.value.isEnable == true) {
-          selectedPaymentMethod.value = "payStack";
-        } else if (stripeModel.value.isEnabled == true) {
-          selectedPaymentMethod.value = "stripe";
-        } else if (razorPayModel.value.isEnabled == true) {
-          selectedPaymentMethod.value = "razorpay";
-        } else {
-          selectedPaymentMethod.value = '';
-        }
-        isLoadingPayment.value = false;
-        if (stripeModel.value.isEnabled == true) {
-          flutterStipe.Stripe.publishableKey = stripeModel.value.clientpublishableKey.toString();
-          flutterStipe.Stripe.merchantIdentifier = 'Foodie Driver';
-          flutterStipe.Stripe.instance.applySettings();
-        }
-        setRef();
+    try {
+      await FireStoreUtils.getPaymentSettingsData();
+      payFastModel.value = _decodePref(Preferences.payFastSettings, PayFastModel.fromJson) ?? PayFastModel();
+      mercadoPagoModel.value = _decodePref(Preferences.mercadoPago, MercadoPagoModel.fromJson) ?? MercadoPagoModel();
+      payPalModel.value = _decodePref(Preferences.paypalSettings, PayPalModel.fromJson) ?? PayPalModel();
+      stripeModel.value = _decodePref(Preferences.stripeSettings, StripeModel.fromJson) ?? StripeModel();
+      flutterWaveModel.value = _decodePref(Preferences.flutterWave, FlutterWaveModel.fromJson) ?? FlutterWaveModel();
+      payStackModel.value = _decodePref(Preferences.payStack, PayStackModel.fromJson) ?? PayStackModel();
+      paytmModel.value = _decodePref(Preferences.paytmSettings, PaytmModel.fromJson) ?? PaytmModel();
+      razorPayModel.value = _decodePref(Preferences.razorpaySettings, RazorPayModel.fromJson) ?? RazorPayModel();
+      midTransModel.value = _decodePref(Preferences.midTransSettings, MidTrans.fromJson) ?? MidTrans();
+      orangeMoneyModel.value = _decodePref(Preferences.orangeMoneySettings, OrangeMoney.fromJson) ?? OrangeMoney();
+      xenditModel.value = _decodePref(Preferences.xenditSettings, Xendit.fromJson) ?? Xendit();
+      mtnMomoModel.value = _decodePref(Preferences.mtnMomoSettings, MtnMomo.fromJson) ?? MtnMomo();
+      phonePeModel.value = _decodePref(Preferences.phonePaySettings, PhonePe.fromJson) ?? PhonePe();
+      instamojoModel.value = _decodePref(Preferences.instamojoSettings, Instamojo.fromJson) ?? Instamojo();
+      foloosiModel.value = _decodePref(Preferences.foloosiSettings, Foloosi.fromJson) ?? Foloosi();
+      payMongoModel.value = _decodePref(Preferences.payMongoSettings, PayMongo.fromJson) ?? PayMongo();
+      cashfreeModel.value = _decodePref(Preferences.cashFreeSettings, Cashfree.fromJson) ?? Cashfree();
 
-        razorPay.on(Razorpay.EVENT_PAYMENT_SUCCESS, handlePaymentSuccess);
-        razorPay.on(Razorpay.EVENT_EXTERNAL_WALLET, handleExternalWaller);
-        razorPay.on(Razorpay.EVENT_PAYMENT_ERROR, handlePaymentError);
-      },
-    );
+      if (cashfreeModel.value.enable == true) {
+        selectedPaymentMethod.value = "cashfree";
+      } else if (payStackModel.value.isEnable == true) {
+        selectedPaymentMethod.value = "payStack";
+      } else if (stripeModel.value.isEnabled == true) {
+        selectedPaymentMethod.value = "stripe";
+      } else if (razorPayModel.value.isEnabled == true) {
+        selectedPaymentMethod.value = "razorpay";
+      } else {
+        selectedPaymentMethod.value = '';
+      }
+      if (stripeModel.value.isEnabled == true) {
+        flutterStipe.Stripe.publishableKey = stripeModel.value.clientpublishableKey.toString();
+        flutterStipe.Stripe.merchantIdentifier = 'Foodie Driver';
+        flutterStipe.Stripe.instance.applySettings();
+      }
+      setRef();
+
+      razorPay.on(Razorpay.EVENT_PAYMENT_SUCCESS, handlePaymentSuccess);
+      razorPay.on(Razorpay.EVENT_EXTERNAL_WALLET, handleExternalWaller);
+      razorPay.on(Razorpay.EVENT_PAYMENT_ERROR, handlePaymentError);
+    } catch (e) {
+      log('getPaymentSettings error: $e');
+    } finally {
+      isLoadingPayment.value = false;
+    }
   }
 
   Future<void> getWalletTransaction() async {

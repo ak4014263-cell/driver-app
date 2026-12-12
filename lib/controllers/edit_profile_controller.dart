@@ -38,11 +38,11 @@ class EditProfileController extends GetxController {
     await FireStoreUtils.getUserProfile(FireStoreUtils.getCurrentUid()).then((value) {
       if (value != null) {
         userModel.value = value;
-        firstNameController.value.text = userModel.value.firstName.toString();
-        lastNameController.value.text = userModel.value.lastName.toString();
-        emailController.value.text = userModel.value.email.toString();
-        phoneNumberController.value.text = userModel.value.phoneNumber.toString();
-        countryCodeController.value.text = userModel.value.countryCode.toString();
+        firstNameController.value.text = userModel.value.firstName ?? '';
+        lastNameController.value.text = userModel.value.lastName ?? '';
+        emailController.value.text = userModel.value.email ?? '';
+        phoneNumberController.value.text = userModel.value.phoneNumber ?? '';
+        countryCodeController.value.text = userModel.value.countryCode ?? '+91';
         profileImage.value = userModel.value.profilePictureURL ?? '';
 
         for (var element in zoneList) {
@@ -58,23 +58,31 @@ class EditProfileController extends GetxController {
 
   Future<void> saveData() async {
     ShowToastDialog.showLoader("Please wait...");
-    if (Constant().hasValidUrl(profileImage.value) == false && profileImage.value.isNotEmpty) {
-      profileImage.value = await Constant.uploadUserImageToFireStorage(
-        File(profileImage.value),
-        "profileImage/${FireStoreUtils.getCurrentUid()}",
-        File(profileImage.value).path.split('/').last,
-      );
-    }
+    try {
+      if (Constant().hasValidUrl(profileImage.value) == false && profileImage.value.isNotEmpty) {
+        profileImage.value = await Constant.uploadUserImageToFireStorage(
+          File(profileImage.value),
+          "profileImage/${FireStoreUtils.getCurrentUid()}",
+          File(profileImage.value).path.split('/').last,
+        );
+      }
 
-    userModel.value.firstName = firstNameController.value.text;
-    userModel.value.lastName = lastNameController.value.text;
-    userModel.value.profilePictureURL = profileImage.value;
-    userModel.value.zoneId = selectedZone.value.id;
+      userModel.value.firstName = firstNameController.value.text;
+      userModel.value.lastName = lastNameController.value.text;
+      userModel.value.profilePictureURL = profileImage.value;
+      userModel.value.zoneId = selectedZone.value.id;
 
-    await FireStoreUtils.updateUser(userModel.value).then((value) {
+      final ok = await FireStoreUtils.updateUser(userModel.value);
+      if (ok) {
+        Get.back(result: true);
+      } else {
+        ShowToastDialog.showToast("Failed to update profile. Please try again.");
+      }
+    } catch (e) {
+      ShowToastDialog.showToast("Failed to update profile. Please try again.");
+    } finally {
       ShowToastDialog.closeLoader();
-      Get.back(result: true);
-    });
+    }
   }
 
   final ImagePicker _imagePicker = ImagePicker();

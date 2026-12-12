@@ -1,6 +1,6 @@
 import 'dart:developer';
 
-import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
+import 'package:driver/utils/timestamp.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/send_notification.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
@@ -30,8 +30,8 @@ class DeliverOrderController extends GetxController {
     dynamic argumentData = Get.arguments;
     if (argumentData != null) {
       orderModel.value = argumentData['orderModel'];
-      for (var element in orderModel.value.products!) {
-        totalQuantity.value += (element.quantity ?? 0);
+      for (var element in orderModel.value.products ?? []) {
+        totalQuantity.value += ((element.quantity ?? 0) as num).toInt();
       }
     }
     isLoading.value = false;
@@ -44,8 +44,14 @@ class DeliverOrderController extends GetxController {
 
     try {
       await AudioPlayerService.playSound(false);
+      final delivered = await FireStoreUtils.deliverOrder(orderModel.value.id ?? '');
+      if (!delivered) {
+        ShowToastDialog.showToast("Unable to complete order. Please try again.");
+        isCompleting.value = false;
+        ShowToastDialog.closeLoader();
+        return;
+      }
       orderModel.value.status = Constant.orderCompleted;
-      await FireStoreUtils.setOrder(orderModel.value);
 
       // Finish wallet / side-effects BEFORE freeing the driver.
       // Freeing early lets cloud functions assign the next order while
@@ -60,7 +66,7 @@ class DeliverOrderController extends GetxController {
 
       if (orderModel.value.cashback?.cashbackValue != null && orderModel.value.cashback?.id != null) {
         try {
-          final cashbackValue = double.parse("${orderModel.value.cashback?.cashbackValue ?? 0.0}");
+          final cashbackValue = double.tryParse("${orderModel.value.cashback?.cashbackValue ?? 0.0}") ?? 0.0;
           final transactionModel = WalletTransactionModel(
             id: Constant.getUuid(),
             amount: cashbackValue,
@@ -95,9 +101,6 @@ class DeliverOrderController extends GetxController {
             order: orderModel.value,
             driverId: driverId,
           );
-          if ((orderModel.value.driverCashback?.cashbackValue ?? 0) > 0) {
-            await FireStoreUtils.setOrder(orderModel.value);
-          }
         }
 
         final driverCashbackValue =

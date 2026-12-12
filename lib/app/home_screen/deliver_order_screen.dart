@@ -168,22 +168,23 @@ class DeliverOrderScreen extends StatelessWidget {
                                     children: [
                                       InkWell(
                                         onTap: () async {
-                                          ShowToastDialog.showLoader("Please wait");
-
-                                          UserModel? customer = await FireStoreUtils.getUserProfile(controller.orderModel.value.authorID.toString());
-                                          UserModel? driver = await FireStoreUtils.getUserProfile(FireStoreUtils.getCurrentUid());
-
-                                          ShowToastDialog.closeLoader();
+                                          UserModel? customer = controller.orderModel.value.author;
+                                          UserModel? driver = Constant.userModel;
+                                          if (driver == null) {
+                                            ShowToastDialog.showLoader("Please wait");
+                                            driver = await FireStoreUtils.getUserProfile(FireStoreUtils.getCurrentUid());
+                                            ShowToastDialog.closeLoader();
+                                          }
 
                                           Get.to(const ChatScreen(), arguments: {
-                                            "senderName": driver!.fullName(),
-                                            "senderId": driver.id,
-                                            "senderProfileUrl": driver.profilePictureURL ?? "",
-                                            "receivedName": customer!.fullName(),
-                                            "receivedId": customer.id,
-                                            "receivedProfileUrl": customer.profilePictureURL ?? "",
+                                            "senderName": driver?.fullName() ?? "",
+                                            "senderId": driver?.id ?? FireStoreUtils.getCurrentUid(),
+                                            "senderProfileUrl": driver?.profilePictureURL ?? "",
+                                            "receivedName": customer?.fullName() ?? "",
+                                            "receivedId": customer?.id ?? controller.orderModel.value.authorID ?? "",
+                                            "receivedProfileUrl": customer?.profilePictureURL ?? "",
                                             "orderId": controller.orderModel.value.id,
-                                            "token": customer.fcmToken,
+                                            "token": customer?.fcmToken,
                                             "chatType": Constant.userRoleDriver,
                                           });
                                         },

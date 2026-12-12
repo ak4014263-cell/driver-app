@@ -1,4 +1,5 @@
 import 'package:driver/constant/show_toast_dialog.dart';
+import 'package:driver/models/user_model.dart';
 import 'package:driver/services/otp_api.dart';
 import 'package:get/get.dart';
 import 'package:pin_code_fields/pin_code_fields.dart';
@@ -30,10 +31,21 @@ class OtpController extends GetxController {
     update();
   }
 
+  String? get lastError => OtpApi.lastError;
+
   Future<bool> verifyOtp(String entered) async {
     return OtpApi.verifyOtp(
       phoneNumber: fullPhoneNumber.value,
       otp: entered.trim(),
+      countryCode: countryCode.value.isNotEmpty ? countryCode.value : null,
+    );
+  }
+
+  Future<UserModel?> verifyOtpUser(String entered) async {
+    return OtpApi.verifyOtpAndLogin(
+      phoneNumber: fullPhoneNumber.value,
+      otp: entered.trim(),
+      countryCode: countryCode.value.isNotEmpty ? countryCode.value : null,
     );
   }
 

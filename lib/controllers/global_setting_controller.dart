@@ -1,6 +1,6 @@
 import 'package:driver/utils/fire_store_utils.dart';
 import 'package:driver/utils/notification_service.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import 'package:driver/utils/preferences.dart';
 import 'package:get/get.dart';
 
 class GlobalSettingController extends GetxController {
@@ -21,7 +21,7 @@ class GlobalSettingController extends GetxController {
   void notificationInit() {
     notificationService.initInfo().then((value) async {
       // FCM token write is owned by SplashController (partial update only).
-      if (FirebaseAuth.instance.currentUser == null) return;
+      if (Preferences.getString(Preferences.accessToken).isEmpty) return;
       final token = await NotificationService.getToken();
       await FireStoreUtils.updateFcmTokenIfChanged(
         userId: FireStoreUtils.getCurrentUid(),

@@ -6,16 +6,11 @@ import 'package:driver/app/dash_board_screen/dash_board_screen.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/controllers/otp_controller.dart';
-import 'package:driver/models/user_model.dart';
 import 'package:driver/themes/app_them_data.dart';
-import 'package:driver/themes/responsive.dart';
 import 'package:driver/themes/round_button_fill.dart';
 import 'package:driver/utils/dark_theme_provider.dart';
-import 'package:driver/utils/fire_store_utils.dart';
-import 'package:driver/utils/notification_service.dart';
 import 'package:driver/utils/translation_notifier.dart';
 import 'package:driver/widget/translated_text.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -195,46 +190,34 @@ class OtpScreen extends StatelessWidget {
                                 return;
                               }
 
-                              if (!await controller.verifyOtp(entered)) {
-                                ShowToastDialog.showToast(
-                                    "Incorrect OTP. Please try again.");
+                              ShowToastDialog.showLoader("Please wait");
+                              final userModel = await controller.verifyOtpUser(entered);
+                              ShowToastDialog.closeLoader();
+
+                              if (userModel == null) {
+                                final msg = (controller.lastError ?? '').isNotEmpty
+                                    ? controller.lastError!
+                                    : "Incorrect OTP. Please try again.";
+                                ShowToastDialog.showToast(msg);
                                 return;
                               }
 
-                              ShowToastDialog.showLoader("Please wait");
-
-                              try {
-                                final existingUser =
-                                await FireStoreUtils.getUserByPhoneNumber(
-                                  countryCode: controller.countryCode.value,
-                                  phoneNumber: controller.phoneNumber.value,
-                                );
-
-                                ShowToastDialog.closeLoader();
-
-                                if (existingUser != null) {
-                                  ShowToastDialog.showToast(
-                                    "This WhatsApp number is already registered. Please login with your email and password.",
-                                  );
-                                  Get.offAll(const LoginScreen());
-                                  return;
-                                }
-
-                                final UserModel userModel = UserModel()
-                                  ..countryCode = controller.countryCode.value
-                                  ..countryISOCode =
-                                      controller.countryISOCode.value
-                                  ..phoneNumber = controller.phoneNumber.value
-                                  ..provider = 'whatsapp';
-
-                                Get.off(const SignupScreen(), arguments: {
-                                  "userModel": userModel,
-                                  "type": "whatsapp",
-                                });
-                              } catch (e) {
-                                ShowToastDialog.closeLoader();
-                                ShowToastDialog.showToast(e.toString());
+                              Constant.userModel = userModel;
+                              if ((userModel.firstName ?? '').trim().isNotEmpty) {
+                                Get.offAll(const DashBoardScreen());
+                                return;
                               }
+
+                              userModel.countryCode = controller.countryCode.value;
+                              userModel.countryISOCode =
+                                  controller.countryISOCode.value;
+                              userModel.phoneNumber = controller.phoneNumber.value;
+                              userModel.provider = 'whatsapp';
+
+                              Get.off(const SignupScreen(), arguments: {
+                                "userModel": userModel,
+                                "type": "whatsapp",
+                              });
                             },
                           ),
                           const SizedBox(height: 10),

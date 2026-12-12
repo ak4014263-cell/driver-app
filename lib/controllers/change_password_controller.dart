@@ -1,35 +1,59 @@
 import 'package:driver/app/dash_board_screen/dash_board_screen.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/controllers/dash_board_controller.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import 'package:driver/services/auth_service_new.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 class ChangePasswordController extends GetxController {
   RxBool isLoading = false.obs;
-  Rx<TextEditingController> emailEditingController = TextEditingController().obs;
+  Rx<TextEditingController> currentPasswordController = TextEditingController().obs;
+  Rx<TextEditingController> newPasswordController = TextEditingController().obs;
+  Rx<TextEditingController> confirmPasswordController = TextEditingController().obs;
 
-  Future<void> forgotPassword() async {
-    final email = emailEditingController.value.text.trim().toLowerCase();
+  RxBool currentPasswordVisible = true.obs;
+  RxBool newPasswordVisible = true.obs;
+  RxBool confirmPasswordVisible = true.obs;
+
+  Future<void> changePassword() async {
+    final currentPassword = currentPasswordController.value.text;
+    final newPassword = newPasswordController.value.text;
+    final confirmPassword = confirmPasswordController.value.text;
+
+    if (currentPassword.isEmpty) {
+      ShowToastDialog.showToast("Please enter your current password.".tr);
+      return;
+    }
+    if (newPassword.length < 8) {
+      ShowToastDialog.showToast("New password must be at least 8 characters.".tr);
+      return;
+    }
+    if (newPassword != confirmPassword) {
+      ShowToastDialog.showToast("Passwords do not match.".tr);
+      return;
+    }
+
     try {
-      if (email.isEmpty) {
-        ShowToastDialog.showToast("Please enter a valid email.");
-        return;
-      }
       ShowToastDialog.showLoader("Please wait");
-      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+      final success = await AuthServiceNew().changePassword(
+        oldPassword: currentPassword,
+        newPassword: newPassword,
+      );
       ShowToastDialog.closeLoader();
-      ShowToastDialog.showToast('${'Reset Password link sent your'.tr} $email ${'email'.tr}');
-      DashBoardController dashBoardController = Get.put(DashBoardController());
-      dashBoardController.drawerIndex.value = 0;
-      Get.offAll(DashBoardScreen());
-    } on FirebaseAuthException catch (e) {
-      if (e.code == 'user-not-found') {
-        ShowToastDialog.showToast('No user found for that email.');
+      if (success) {
+        currentPasswordController.value.clear();
+        newPasswordController.value.clear();
+        confirmPasswordController.value.clear();
+        ShowToastDialog.showToast("Password changed successfully".tr);
+        DashBoardController dashBoardController = Get.put(DashBoardController());
+        dashBoardController.drawerIndex.value = 0;
+        Get.offAll(DashBoardScreen());
       } else {
-        ShowToastDialog.showToast(e.message ?? 'An error occurred');
+        ShowToastDialog.showToast("Failed to change password. Please check your current password.".tr);
       }
+    } catch (e) {
       ShowToastDialog.closeLoader();
+      ShowToastDialog.showToast('An error occurred');
     }
   }
 }

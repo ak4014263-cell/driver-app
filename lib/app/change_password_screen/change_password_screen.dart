@@ -22,7 +22,7 @@ class ChangePasswordScreen extends StatelessWidget {
           return Scaffold(
               body: controller.isLoading.value
                   ? Constant.loader()
-                  : Padding(
+                  : SingleChildScrollView(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -48,31 +48,120 @@ class ChangePasswordScreen extends StatelessWidget {
                           const SizedBox(
                             height: 20,
                           ),
-                          TranslatedText(
-                            "Enter your registered email address and we’ll send you a secure link to reset your password. Open the link in your inbox and follow the steps to create a new password.",
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: themeChange.getThem() ? AppThemeData.danger300 : AppThemeData.danger300,
-                              fontFamily: AppThemeData.regular,
-                              fontWeight: FontWeight.w400,
-                            ),
-                          ),
-                          const SizedBox(
-                            height: 20,
-                          ),
                           TextFieldWidget(
-                            title: 'Email Address',
-                            textInputType: TextInputType.emailAddress,
-                            controller: controller.emailEditingController.value,
-                            hintText: 'Enter Email Address',
+                            title: 'Current Password',
+                            controller: controller.currentPasswordController.value,
+                            hintText: 'Enter current password',
+                            obscureText: controller.currentPasswordVisible.value,
                             prefix: Padding(
                               padding: const EdgeInsets.all(12),
                               child: SvgPicture.asset(
-                                "assets/icons/ic_mail.svg",
+                                "assets/icons/ic_lock.svg",
                                 colorFilter: ColorFilter.mode(
                                   themeChange.getThem() ? AppThemeData.grey300 : AppThemeData.grey600,
                                   BlendMode.srcIn,
                                 ),
+                              ),
+                            ),
+                            suffix: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: InkWell(
+                                onTap: () {
+                                  controller.currentPasswordVisible.value = !controller.currentPasswordVisible.value;
+                                },
+                                child: controller.currentPasswordVisible.value
+                                    ? SvgPicture.asset(
+                                        "assets/icons/ic_password_show.svg",
+                                        colorFilter: ColorFilter.mode(
+                                          themeChange.getThem() ? AppThemeData.grey300 : AppThemeData.grey600,
+                                          BlendMode.srcIn,
+                                        ),
+                                      )
+                                    : SvgPicture.asset(
+                                        "assets/icons/ic_password_close.svg",
+                                        colorFilter: ColorFilter.mode(
+                                          themeChange.getThem() ? AppThemeData.grey300 : AppThemeData.grey600,
+                                          BlendMode.srcIn,
+                                        ),
+                                      ),
+                              ),
+                            ),
+                          ),
+                          TextFieldWidget(
+                            title: 'New Password',
+                            controller: controller.newPasswordController.value,
+                            hintText: 'Enter new password',
+                            obscureText: controller.newPasswordVisible.value,
+                            prefix: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: SvgPicture.asset(
+                                "assets/icons/ic_lock.svg",
+                                colorFilter: ColorFilter.mode(
+                                  themeChange.getThem() ? AppThemeData.grey300 : AppThemeData.grey600,
+                                  BlendMode.srcIn,
+                                ),
+                              ),
+                            ),
+                            suffix: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: InkWell(
+                                onTap: () {
+                                  controller.newPasswordVisible.value = !controller.newPasswordVisible.value;
+                                },
+                                child: controller.newPasswordVisible.value
+                                    ? SvgPicture.asset(
+                                        "assets/icons/ic_password_show.svg",
+                                        colorFilter: ColorFilter.mode(
+                                          themeChange.getThem() ? AppThemeData.grey300 : AppThemeData.grey600,
+                                          BlendMode.srcIn,
+                                        ),
+                                      )
+                                    : SvgPicture.asset(
+                                        "assets/icons/ic_password_close.svg",
+                                        colorFilter: ColorFilter.mode(
+                                          themeChange.getThem() ? AppThemeData.grey300 : AppThemeData.grey600,
+                                          BlendMode.srcIn,
+                                        ),
+                                      ),
+                              ),
+                            ),
+                          ),
+                          TextFieldWidget(
+                            title: 'Confirm Password',
+                            controller: controller.confirmPasswordController.value,
+                            hintText: 'Confirm new password',
+                            obscureText: controller.confirmPasswordVisible.value,
+                            prefix: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: SvgPicture.asset(
+                                "assets/icons/ic_lock.svg",
+                                colorFilter: ColorFilter.mode(
+                                  themeChange.getThem() ? AppThemeData.grey300 : AppThemeData.grey600,
+                                  BlendMode.srcIn,
+                                ),
+                              ),
+                            ),
+                            suffix: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: InkWell(
+                                onTap: () {
+                                  controller.confirmPasswordVisible.value = !controller.confirmPasswordVisible.value;
+                                },
+                                child: controller.confirmPasswordVisible.value
+                                    ? SvgPicture.asset(
+                                        "assets/icons/ic_password_show.svg",
+                                        colorFilter: ColorFilter.mode(
+                                          themeChange.getThem() ? AppThemeData.grey300 : AppThemeData.grey600,
+                                          BlendMode.srcIn,
+                                        ),
+                                      )
+                                    : SvgPicture.asset(
+                                        "assets/icons/ic_password_close.svg",
+                                        colorFilter: ColorFilter.mode(
+                                          themeChange.getThem() ? AppThemeData.grey300 : AppThemeData.grey600,
+                                          BlendMode.srcIn,
+                                        ),
+                                      ),
                               ),
                             ),
                           ),
@@ -84,7 +173,7 @@ class ChangePasswordScreen extends StatelessWidget {
                             color: AppThemeData.driverApp300,
                             textColor: AppThemeData.grey50,
                             onPress: () async {
-                              controller.forgotPassword();
+                              controller.changePassword();
                             },
                           ),
                         ],

@@ -63,7 +63,7 @@ android {
         minSdk = 24
         targetSdk = flutter.targetSdkVersion
 
-        versionCode = 21
+        versionCode = flutterVersionCode.toInteger()
         versionName = flutterVersionName
 
         // Ship ARM ABIs only.
@@ -118,8 +118,8 @@ android {
             minifyEnabled false
             shrinkResources false
 
-            // Use the Driver release keystore.
-            signingConfig signingConfigs.release
+            def releaseStoreFile = keystoreProperties['storeFile'] ? file(keystoreProperties['storeFile']) : null
+            signingConfig (releaseStoreFile != null && releaseStoreFile.exists() ? signingConfigs.release : signingConfigs.debug)
         }
     }
 

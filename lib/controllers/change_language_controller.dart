@@ -1,10 +1,9 @@
 import 'package:driver/constant/constant.dart';
 import 'package:driver/models/language_model.dart';
-import 'package:driver/utils/fire_store_utils.dart';
+import 'package:driver/services/api_config_driver.dart';
+import 'package:driver/services/api_service.dart';
 import 'package:driver/utils/preferences.dart';
 import 'package:get/get.dart';
-
-import '../constant/collection_name.dart';
 
 class ChangeLanguageController extends GetxController {
   Rx<LanguageModel> selectedLanguage = LanguageModel().obs;
@@ -13,16 +12,21 @@ class ChangeLanguageController extends GetxController {
 
   @override
   void onInit() {
-    // TODO: implement onInit
     getLanguage();
 
     super.onInit();
   }
 
   Future<void> getLanguage() async {
-    await FireStoreUtils.fireStore.collection(CollectionName.settings).doc("languages").get().then((event) {
-      if (event.exists) {
-        List languageListTemp = event.data()!["list"];
+    try {
+      final api = ApiService();
+      final response = await api.get(ApiConfig.settings, needsAuth: false);
+      if (api.isSuccess(response)) {
+        final bundle = api.parseResponse(response);
+        final raw = bundle['languages'];
+        final List languageListTemp = raw is List
+            ? raw
+            : (raw is Map && raw['list'] is List ? raw['list'] as List : []);
         for (var element in languageListTemp) {
           LanguageModel languageModel = LanguageModel.fromJson(element);
           if (languageModel.isActive == true) {
@@ -39,7 +43,7 @@ class ChangeLanguageController extends GetxController {
           }
         }
       }
-    });
+    } catch (_) {}
 
     isLoading.value = false;
   }

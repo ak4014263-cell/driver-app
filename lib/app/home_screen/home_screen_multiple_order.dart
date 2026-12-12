@@ -85,7 +85,7 @@ class HomeScreenMultipleOrder extends StatelessWidget {
                       )
                     : Column(
                         children: [
-                          Constant.userModel?.vendorID?.isEmpty == true && double.parse(controller.driverModel.value.walletAmount.toString()) < double.parse(Constant.minimumDepositToRideAccept)
+                          Constant.userModel?.vendorID?.isEmpty == true && (double.tryParse(controller.driverModel.value.walletAmount?.toString() ?? '') ?? 0.0) < (double.tryParse(Constant.minimumDepositToRideAccept) ?? 0.0)
                               ? Padding(
                                   padding: const EdgeInsets.all(8.0),
                                   child: TranslatedText(
@@ -184,8 +184,8 @@ class HomeScreenMultipleOrder extends StatelessWidget {
                                                                               double distanceInMeters = Geolocator.distanceBetween(
                                                                                   orderModel.vendor!.latitude ?? 0.0,
                                                                                   orderModel.vendor!.longitude ?? 0.0,
-                                                                                  orderModel.address!.location!.latitude ?? 0.0,
-                                                                                  orderModel.address!.location!.longitude ?? 0.0);
+                                                                                  orderModel.address?.location?.latitude ?? 0.0,
+                                                                                  orderModel.address?.location?.longitude ?? 0.0);
                                                                               double kilometer = distanceInMeters / 1000;
                                                                               return InkWell(
                                                                                 onTap: () {
@@ -399,7 +399,7 @@ class HomeScreenMultipleOrder extends StatelessWidget {
                                                                                       ),
                                                                                     ((orderModel.tipAmount == null ||
                                                                                                 orderModel.tipAmount!.isEmpty ||
-                                                                                                double.parse(orderModel.tipAmount.toString()) <= 0) ||
+                                                                                                (double.tryParse(orderModel.tipAmount.toString()) ?? 0.0) <= 0) ||
                                                                                             orderModel.isFreeDelivery == true)
                                                                                         ? const SizedBox()
                                                                                         : Row(
@@ -523,8 +523,8 @@ class HomeScreenMultipleOrder extends StatelessWidget {
                                                                             double distanceInMeters = Geolocator.distanceBetween(
                                                                                 orderModel.vendor!.latitude ?? 0.0,
                                                                                 orderModel.vendor!.longitude ?? 0.0,
-                                                                                orderModel.address!.location!.latitude ?? 0.0,
-                                                                                orderModel.address!.location!.longitude ?? 0.0);
+                                                                                orderModel.address?.location?.latitude ?? 0.0,
+                                                                                orderModel.address?.location?.longitude ?? 0.0);
                                                                             double kilometer = distanceInMeters / 1000;
                                                                             return InkWell(
                                                                               onTap: () {
@@ -735,7 +735,7 @@ class HomeScreenMultipleOrder extends StatelessWidget {
                                                                                     ),
                                                                                   ((orderModel.tipAmount == null ||
                                                                                               orderModel.tipAmount!.isEmpty ||
-                                                                                              double.parse(orderModel.tipAmount.toString()) <= 0) ||
+                                                                                              (double.tryParse(orderModel.tipAmount.toString()) ?? 0.0) <= 0) ||
                                                                                           orderModel.isFreeDelivery == true)
                                                                                       ? const SizedBox()
                                                                                       : Row(

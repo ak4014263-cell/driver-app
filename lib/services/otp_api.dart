@@ -1,73 +1,59 @@
-import 'dart:convert';
+import 'package:driver/models/user_model.dart';
+import 'package:driver/services/auth_service_new.dart';
 
-import 'package:driver/firebase_options.dart';
-import 'package:http/http.dart' as http;
-
-/// Server-side WhatsApp OTP via Cloud Functions (Redis + MSG91).
-/// OTP is never returned to the client.
+/// OTP API backed by Tangzo Self-Hosted Backend (`/auth/otp/send`, `/auth/otp/verify`).
 class OtpApi {
   OtpApi._();
 
-  static Uri _callableUri(String functionName) {
-    final projectId = DefaultFirebaseOptions.currentPlatform.projectId;
-    return Uri.parse(
-      'https://us-central1-$projectId.cloudfunctions.net/$functionName',
-    );
-  }
-
-  static Future<_CallableResult> _call(
-    String functionName,
-    Map<String, dynamic> data,
-  ) async {
-    try {
-      final response = await http
-          .post(
-            _callableUri(functionName),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'data': data}),
-          )
-          .timeout(const Duration(seconds: 20));
-
-      final decoded = jsonDecode(response.body);
-      if (decoded is Map && decoded['error'] != null) {
-        final err = decoded['error'];
-        final message = err is Map
-            ? (err['message']?.toString() ?? 'Request failed')
-            : err.toString();
-        return _CallableResult(ok: false, message: message);
-      }
-      if (response.statusCode != 200) {
-        return _CallableResult(ok: false, message: 'Request failed (${response.statusCode})');
-      }
-      final result = decoded is Map ? decoded['result'] : null;
-      if (result is Map && result['ok'] == true) {
-        return _CallableResult(ok: true);
-      }
-      return _CallableResult(ok: false, message: 'Unexpected response');
-    } catch (e) {
-      return _CallableResult(ok: false, message: e.toString());
-    }
-  }
+  static final AuthServiceNew _auth = AuthServiceNew();
 
   static Future<String?> sendOtp({required String phoneNumber}) async {
-    final result = await _call('sendWhatsAppOtp', {'phoneNumber': phoneNumber});
-    return result.ok ? null : (result.message ?? 'Failed to send OTP');
+    try {
+      await _auth.sendOTP(phoneNumber);
+      return null;
+    } catch (e) {
+      return e.toString().replaceFirst('Exception: ', '');
+    }
   }
 
   static Future<bool> verifyOtp({
     required String phoneNumber,
     required String otp,
+    String? countryCode,
   }) async {
-    final result = await _call('verifyWhatsAppOtp', {
-      'phoneNumber': phoneNumber,
-      'otp': otp,
-    });
-    return result.ok;
+    try {
+      await _auth.verifyOTP(
+        phoneNumber: phoneNumber,
+        otp: otp,
+        countryCode: countryCode,
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
-}
 
-class _CallableResult {
-  final bool ok;
-  final String? message;
-  _CallableResult({required this.ok, this.message});
+  static String? lastError;
+
+  static Future<UserModel?> verifyOtpAndLogin({
+    required String phoneNumber,
+    required String otp,
+    String? countryCode,
+  }) async {
+    lastError = null;
+    try {
+      return await _auth.verifyOTP(
+        phoneNumber: phoneNumber,
+        otp: otp,
+        countryCode: countryCode,
+      );
+    } catch (e) {
+      lastError = e
+          .toString()
+          .replaceFirst('Exception: Failed to verify OTP: ', '')
+          .replaceFirst('Exception: ', '')
+          .trim();
+      return null;
+    }
+  }
 }

@@ -11,10 +11,11 @@ class WithdrawMethodModel {
   WithdrawMethodModel.fromJson(Map<String, dynamic> json) {
     id = json['id'] ?? "";
     userId = json['userId'] ?? "";
-    flutterWave = json['flutterwave'] != null ? FlutterWave.fromJson(json['flutterwave']) : null;
-    stripe = json['stripe'] != null ? Stripe.fromJson(json['stripe']) : null;
-    razorpay = json['razorpay'] != null ? RazorpayModel.fromJson(json['razorpay']) : null;
-    paypal = json['paypal'] != null ? Paypal.fromJson(json['paypal']) : null;
+    final source = json['data'] is Map<String, dynamic> ? json['data'] as Map<String, dynamic> : json;
+    flutterWave = source['flutterwave'] != null ? FlutterWave.fromJson(source['flutterwave']) : null;
+    stripe = source['stripe'] != null ? Stripe.fromJson(source['stripe']) : null;
+    razorpay = source['razorpay'] != null ? RazorpayModel.fromJson(source['razorpay']) : null;
+    paypal = source['paypal'] != null ? Paypal.fromJson(source['paypal']) : null;
   }
 
   Map<String, dynamic> toJson() {

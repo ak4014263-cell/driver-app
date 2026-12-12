@@ -19,7 +19,6 @@ class DetailsUploadController extends GetxController {
 
   @override
   void onInit() {
-    // TODO: implement onInit
     getArgument();
     super.onInit();
   }
@@ -36,17 +35,20 @@ class DetailsUploadController extends GetxController {
   Rx<Documents> documents = Documents().obs;
 
   Future<void> getDocument() async {
-    await FireStoreUtils.getDocumentOfDriver().then((value) {
-      isLoading.value = false;
-      if (value != null) {
-        var contain = value.documents!.where((element) => element.documentId == documentModel.value.id);
+    try {
+      final value = await FireStoreUtils.getDocumentOfDriver();
+      if (value != null && value.documents != null) {
+        final docs = value.documents!;
+        final contain = docs.where((element) => element.documentId == documentModel.value.id);
         if (contain.isNotEmpty) {
-          documents.value = value.documents!.firstWhere((itemToCheck) => itemToCheck.documentId == documentModel.value.id);
-          frontImage.value = documents.value.frontImage!;
-          backImage.value = documents.value.backImage!;
+          documents.value = contain.first;
+          frontImage.value = documents.value.frontImage ?? '';
+          backImage.value = documents.value.backImage ?? '';
         }
       }
-    });
+    } finally {
+      isLoading.value = false;
+    }
   }
 
   final ImagePicker _imagePicker = ImagePicker();
@@ -72,28 +74,42 @@ class DetailsUploadController extends GetxController {
   }
 
   Future<void> uploadDocument() async {
-    String frontImageFileName = File(frontImage.value).path.split('/').last;
-    String backImageFileName = File(backImage.value).path.split('/').last;
+    ShowToastDialog.showLoader("Please wait");
+    try {
+      String frontImageFileName = File(frontImage.value).path.split('/').last;
+      String backImageFileName = File(backImage.value).path.split('/').last;
 
-    if (frontImage.value.isNotEmpty && Constant().hasValidUrl(frontImage.value) == false) {
-      frontImage.value = await Constant.uploadUserImageToFireStorage(File(frontImage.value), "driverDocument/${FireStoreUtils.getCurrentUid()}", frontImageFileName);
-    }
-
-    if (backImage.value.isNotEmpty && Constant().hasValidUrl(backImage.value) == false) {
-      backImage.value = await Constant.uploadUserImageToFireStorage(File(backImage.value), "driverDocument/${FireStoreUtils.getCurrentUid()}", backImageFileName);
-    }
-    documents.value.frontImage = frontImage.value;
-    documents.value.backImage = backImage.value;
-    documents.value.documentId = documentModel.value.id;
-    documents.value.status = "uploaded";
-
-    await FireStoreUtils.uploadDriverDocument(documents.value).then((value) {
-      if (value) {
-        ShowToastDialog.closeLoader();
-        ShowToastDialog.showToast("Document upload successfully");
-
-        Get.back(result: true);
+      if (frontImage.value.isNotEmpty && Constant().hasValidUrl(frontImage.value) == false) {
+        frontImage.value = await Constant.uploadUserImageToFireStorage(
+          File(frontImage.value),
+          "driverDocument/${FireStoreUtils.getCurrentUid()}",
+          frontImageFileName,
+        );
       }
-    });
+
+      if (backImage.value.isNotEmpty && Constant().hasValidUrl(backImage.value) == false) {
+        backImage.value = await Constant.uploadUserImageToFireStorage(
+          File(backImage.value),
+          "driverDocument/${FireStoreUtils.getCurrentUid()}",
+          backImageFileName,
+        );
+      }
+      documents.value.frontImage = frontImage.value;
+      documents.value.backImage = backImage.value;
+      documents.value.documentId = documentModel.value.id;
+      documents.value.status = "uploaded";
+
+      final value = await FireStoreUtils.uploadDriverDocument(documents.value);
+      if (value) {
+        ShowToastDialog.showToast("Document upload successfully");
+        Get.back(result: true);
+      } else {
+        ShowToastDialog.showToast("Document upload failed. Please try again.");
+      }
+    } catch (e) {
+      ShowToastDialog.showToast("Document upload failed. Please try again.");
+    } finally {
+      ShowToastDialog.closeLoader();
+    }
   }
 }

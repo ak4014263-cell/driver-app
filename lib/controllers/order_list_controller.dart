@@ -1,9 +1,9 @@
+import 'dart:convert';
 import 'dart:developer';
 
-import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
-import 'package:driver/constant/collection_name.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/models/order_model.dart';
+import 'package:driver/services/api_service.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 import 'package:get/get.dart';
 
@@ -13,7 +13,7 @@ class OrderListController extends GetxController {
   RxBool hasMore = true.obs;
 
   static const int pageSize = 20;
-  DocumentSnapshot? _lastDoc;
+  int _page = 1;
 
   @override
   void onInit() {
@@ -27,7 +27,7 @@ class OrderListController extends GetxController {
     if (reset) {
       isLoading.value = true;
       orderList.clear();
-      _lastDoc = null;
+      _page = 1;
       hasMore.value = true;
     } else {
       if (!hasMore.value || isLoadingMore.value) return;
@@ -35,23 +35,41 @@ class OrderListController extends GetxController {
     }
 
     try {
-      Query query = FireStoreUtils.fireStore
-          .collection(CollectionName.restaurantOrders)
-          .where('driverID', isEqualTo: Constant.userModel!.id.toString())
-          .orderBy('createdAt', descending: true)
-          .limit(pageSize);
-      if (!reset && _lastDoc != null) {
-        query = query.startAfterDocument(_lastDoc!);
-      }
-      final value = await query.get();
-      for (var element in value.docs) {
-        orderList.add(OrderModel.fromJson(element.data() as Map<String, dynamic>));
-      }
-      if (value.docs.isNotEmpty) {
-        _lastDoc = value.docs.last;
-      }
-      if (value.docs.length < pageSize) {
+      final driverId = Constant.userModel?.id ?? FireStoreUtils.getCurrentUid();
+      if (driverId.isEmpty) {
         hasMore.value = false;
+        isLoading.value = false;
+        isLoadingMore.value = false;
+        return;
+      }
+      final api = ApiService();
+      final response = await api.get(
+        '/orders',
+        queryParams: {
+          'driverId': driverId,
+          'page': '$_page',
+          'limit': '$pageSize',
+        },
+      );
+      if (api.isSuccess(response)) {
+        final decoded = jsonDecode(response.body);
+        final List<dynamic> list = decoded is List
+            ? decoded
+            : (decoded is Map && decoded['items'] is List
+                ? decoded['items']
+                : (decoded is Map && decoded['orders'] is List
+                    ? decoded['orders']
+                    : (decoded is Map && decoded['data'] is List ? decoded['data'] : [])));
+        for (var element in list) {
+          if (element is Map<String, dynamic>) {
+            orderList.add(OrderModel.fromJson(element));
+          }
+        }
+        if (list.length < pageSize) {
+          hasMore.value = false;
+        } else {
+          _page++;
+        }
       }
     } catch (error) {
       log(error.toString());

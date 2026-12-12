@@ -16,9 +16,14 @@ class PhoneNumberController extends GetxController {
   Future<void> sendCode() async {
     ShowToastDialog.showLoader("Please wait");
 
-    final rawCountry =
-        countryCodeEditingController.value.text.replaceAll('+', '');
-    final rawPhone = phoneNUmberEditingController.value.text.trim();
+    var rawCountry = countryCodeEditingController.value.text
+        .replaceAll(RegExp(r'\D'), '');
+    if (rawCountry.isEmpty) {
+      rawCountry = '91';
+    }
+    final rawPhone = phoneNUmberEditingController.value.text
+        .trim()
+        .replaceAll(RegExp(r'\D'), '');
     final fullNumber = '$rawCountry$rawPhone';
 
     final error = await OtpApi.sendOtp(phoneNumber: fullNumber);
@@ -27,7 +32,7 @@ class PhoneNumberController extends GetxController {
 
     if (error == null) {
       Get.to(const OtpScreen(), arguments: {
-        "countryCode": countryCodeEditingController.value.text,
+        "countryCode": '+$rawCountry',
         "countryISOCode": countryISOCodeEditingController.value.text,
         "phoneNumber": rawPhone,
         "fullPhoneNumber": fullNumber,

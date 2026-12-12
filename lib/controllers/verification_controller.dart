@@ -8,7 +8,6 @@ class VerificationController extends GetxController {
 
   @override
   void onInit() {
-    // TODO: implement onInit
     getDocument();
     super.onInit();
   }
@@ -17,15 +16,15 @@ class VerificationController extends GetxController {
   RxList driverDocumentList = <Documents>[].obs;
 
   Future<void> getDocument() async {
-    await FireStoreUtils.getDocumentList().then((value) {
-      documentList.value = value;
-    });
-    await FireStoreUtils.getDocumentOfDriver().then((value) {
-      if(value != null){
-        driverDocumentList.value = value.documents!;
+    try {
+      documentList.value = await FireStoreUtils.getDocumentList();
+      final driverDocs = await FireStoreUtils.getDocumentOfDriver();
+      if (driverDocs != null && driverDocs.documents != null) {
+        driverDocumentList.value = driverDocs.documents!;
       }
-    });
-    isLoading.value = false;
-    update();
+    } finally {
+      isLoading.value = false;
+      update();
+    }
   }
 }

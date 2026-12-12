@@ -107,7 +107,7 @@ class HomeScreen extends StatelessWidget {
                   : Column(
                       children: [
                         Constant.userModel?.vendorID?.isEmpty == true &&
-                                double.parse(Constant.userModel!.walletAmount == null ? "0.0" : Constant.userModel!.walletAmount.toString()) < double.parse(Constant.minimumDepositToRideAccept)
+                                (double.tryParse(Constant.userModel?.walletAmount?.toString() ?? '') ?? 0.0) < (double.tryParse(Constant.minimumDepositToRideAccept) ?? 0.0)
                             ? Padding(
                                 padding: const EdgeInsets.all(8.0),
                                 child: TranslatedText(
@@ -212,8 +212,8 @@ class HomeScreen extends StatelessWidget {
                                               } else if (controller.currentOrder.value.status == Constant.orderInTransit) {
                                                 Utils.redirectMap(
                                                     name: controller.currentOrder.value.author!.firstName.toString(),
-                                                    latitude: controller.currentOrder.value.address!.location!.latitude ?? 0.0,
-                                                    longLatitude: controller.currentOrder.value.address!.location!.longitude ?? 0.0);
+                                                    latitude: controller.currentOrder.value.address?.location?.latitude ?? 0.0,
+                                                    longLatitude: controller.currentOrder.value.address?.location?.longitude ?? 0.0);
                                               }
                                             } else {
                                               Utils.redirectMap(
@@ -239,7 +239,7 @@ class HomeScreen extends StatelessWidget {
 
   Padding showDriverBottomSheet(themeChange, HomeController controller) {
     double distanceInMeters = Geolocator.distanceBetween(controller.currentOrder.value.vendor!.latitude ?? 0.0, controller.currentOrder.value.vendor!.longitude ?? 0.0,
-        controller.currentOrder.value.address!.location!.latitude ?? 0.0, controller.currentOrder.value.address!.location!.longitude ?? 0.0);
+        controller.currentOrder.value.address?.location?.latitude ?? 0.0, controller.currentOrder.value.address?.location?.longitude ?? 0.0);
     double kilometer = distanceInMeters / 1000;
     return Padding(
       padding: const EdgeInsets.all(8.0),
@@ -555,22 +555,24 @@ class HomeScreen extends StatelessWidget {
     double deliveryCharges = 0.0;
 
     /// ---------------- SUBTOTAL ----------------
-    for (var element in controller.currentOrder.value.products!) {
-      final double price = (double.parse(element.discountPrice.toString()) > 0) ? double.parse(element.discountPrice.toString()) : double.parse(element.price.toString());
+    for (var element in controller.currentOrder.value.products ?? []) {
+      final double discountP = double.tryParse(element.discountPrice?.toString() ?? '') ?? 0.0;
+      final double regularP = double.tryParse(element.price?.toString() ?? '') ?? 0.0;
+      final double price = discountP > 0 ? discountP : regularP;
 
-      final double qty = double.parse(element.quantity.toString());
-      final double extras = double.parse(element.extrasPrice.toString());
+      final double qty = double.tryParse(element.quantity?.toString() ?? '') ?? 0.0;
+      final double extras = double.tryParse(element.extrasPrice?.toString() ?? '') ?? 0.0;
 
       subTotal += (price * qty) + (extras * qty);
     }
 
     /// ---------------- DISCOUNTS ----------------
-    couponAmount = double.parse(controller.currentOrder.value.discount.toString());
+    couponAmount = double.tryParse(controller.currentOrder.value.discount?.toString() ?? '') ?? 0.0;
 
     if (controller.currentOrder.value.specialDiscount != null && controller.currentOrder.value.specialDiscount!['special_discount'] != null) {
-      specialDiscountAmount = double.parse(
+      specialDiscountAmount = double.tryParse(
         controller.currentOrder.value.specialDiscount!['special_discount'].toString(),
-      );
+      ) ?? 0.0;
     }
 
     final double totalDiscount = couponAmount + specialDiscountAmount;
@@ -583,17 +585,19 @@ class HomeScreen extends StatelessWidget {
 
     /// ---------------- PRODUCT TAX (AFTER DISCOUNT) ----------------
     if (controller.currentOrder.value.taxScope == "product") {
-      for (var element in controller.currentOrder.value.products!) {
-        final double price = (double.parse(element.discountPrice.toString()) > 0) ? double.parse(element.discountPrice.toString()) : double.parse(element.price.toString());
+      for (var element in controller.currentOrder.value.products ?? []) {
+        final double discountP = double.tryParse(element.discountPrice?.toString() ?? '') ?? 0.0;
+        final double regularP = double.tryParse(element.price?.toString() ?? '') ?? 0.0;
+        final double price = discountP > 0 ? discountP : regularP;
 
-        final double qty = double.parse(element.quantity.toString());
-        final double extras = double.parse(element.extrasPrice.toString());
+        final double qty = double.tryParse(element.quantity?.toString() ?? '') ?? 0.0;
+        final double extras = double.tryParse(element.extrasPrice?.toString() ?? '') ?? 0.0;
 
         final double itemAmount = (price * qty) + (extras * qty);
 
         final double discountedItemAmount = itemAmount - (itemAmount * discountRatio);
 
-        for (var taxElement in element.taxSetting!) {
+        for (var taxElement in element.taxSetting ?? []) {
           if (taxElement.type == "fix") {
             productTaxAmount += Constant.calculateTax(
                   amount: discountedItemAmount.toString(),
@@ -621,13 +625,13 @@ class HomeScreen extends StatelessWidget {
     }
 
     /// ---------------- CHARGES ----------------
-    packagingCharge = double.parse(controller.currentOrder.value.vendor!.packagingCharge.toString());
+    packagingCharge = double.tryParse(controller.currentOrder.value.vendor?.packagingCharge?.toString() ?? '') ?? 0.0;
 
-    deliveryCharge = double.parse(controller.currentOrder.value.deliveryCharge ?? '0.0');
+    deliveryCharge = double.tryParse(controller.currentOrder.value.deliveryCharge ?? '') ?? 0.0;
 
-    deliveryTips = double.parse(controller.currentOrder.value.tipAmount ?? '0.0');
+    deliveryTips = double.tryParse(controller.currentOrder.value.tipAmount ?? '') ?? 0.0;
 
-    platformFee = double.parse(controller.currentOrder.value.platformFee ?? '0.0');
+    platformFee = double.tryParse(controller.currentOrder.value.platformFee ?? '') ?? 0.0;
 
     deliveryCharges = deliveryCharge;
 
@@ -898,22 +902,23 @@ class HomeScreen extends StatelessWidget {
                                           children: [
                                             InkWell(
                                               onTap: () async {
-                                                ShowToastDialog.showLoader("Please wait");
-
-                                                UserModel? customer = await FireStoreUtils.getUserProfile(controller.currentOrder.value.authorID.toString());
-                                                UserModel? driver = await FireStoreUtils.getUserProfile(FireStoreUtils.getCurrentUid());
-
-                                                ShowToastDialog.closeLoader();
+                                                UserModel? customer = controller.currentOrder.value.author;
+                                                UserModel? driver = Constant.userModel;
+                                                if (driver == null) {
+                                                  ShowToastDialog.showLoader("Please wait");
+                                                  driver = await FireStoreUtils.getUserProfile(FireStoreUtils.getCurrentUid());
+                                                  ShowToastDialog.closeLoader();
+                                                }
 
                                                 Get.to(const ChatScreen(), arguments: {
-                                                  "senderName": driver!.fullName(),
-                                                  "senderId": driver.id,
-                                                  "senderProfileUrl": driver.profilePictureURL ?? "",
-                                                  "receivedName": customer!.fullName(),
-                                                  "receivedId": customer.id,
-                                                  "receivedProfileUrl": customer.profilePictureURL ?? "",
+                                                  "senderName": driver?.fullName() ?? "",
+                                                  "senderId": driver?.id ?? FireStoreUtils.getCurrentUid(),
+                                                  "senderProfileUrl": driver?.profilePictureURL ?? "",
+                                                  "receivedName": customer?.fullName() ?? "",
+                                                  "receivedId": customer?.id ?? controller.currentOrder.value.authorID ?? "",
+                                                  "receivedProfileUrl": customer?.profilePictureURL ?? "",
                                                   "orderId": controller.currentOrder.value.id,
-                                                  "token": customer.fcmToken,
+                                                  "token": customer?.fcmToken,
                                                   "chatType": Constant.userRoleDriver,
                                                 });
                                               },
@@ -1115,7 +1120,26 @@ class HomeScreen extends StatelessWidget {
           ),
           InkWell(
             onTap: () async {
-              if (controller.currentOrder.value.status == Constant.orderShipped || controller.currentOrder.value.status == Constant.driverAccepted) {
+              final cur = controller.currentOrder.value;
+              if (cur.status == Constant.driverAccepted && !cur.reachedRestaurant) {
+                // Step 1: tell everyone the driver is at the restaurant.
+                ShowToastDialog.showLoader("Please wait");
+                final ok = await FireStoreUtils.reachedRestaurant(cur.id!);
+                ShowToastDialog.closeLoader();
+                if (!ok) {
+                  ShowToastDialog.showToast("Could not update. Please try again.");
+                  return;
+                }
+                final fresh = await FireStoreUtils.getOrderById(cur.id!);
+                if (fresh?.id != null) controller.currentOrder.value = fresh!;
+                controller.update();
+              } else if (cur.status == Constant.orderShipped) {
+                // Picked up: waiting for the restaurant to hand it over.
+                final fresh = await FireStoreUtils.getOrderById(cur.id!);
+                if (fresh?.id != null) controller.currentOrder.value = fresh!;
+                controller.update();
+                ShowToastDialog.showToast("Waiting for the restaurant to hand over the order");
+              } else if (cur.status == Constant.driverAccepted) {
                 Get.to(const PickupOrderScreen(), arguments: {"orderModel": controller.currentOrder.value})?.then((v) async {
                   if (v == true) {
                     OrderModel? ordermodel = await FireStoreUtils.getOrderById(controller.currentOrder.value.id!);
@@ -1147,9 +1171,13 @@ class HomeScreen extends StatelessWidget {
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 child: TranslatedText(
-                  controller.currentOrder.value.status == Constant.orderShipped || controller.currentOrder.value.status == Constant.driverAccepted
-                      ? "Reached restaurant for Pickup".tr
-                      : controller.currentOrder.value.status == Constant.orderInTransit
+                  controller.currentOrder.value.status == Constant.driverAccepted && !controller.currentOrder.value.reachedRestaurant
+                      ? "Reached restaurant".tr
+                      : controller.currentOrder.value.status == Constant.driverAccepted
+                          ? "Pick up the order".tr
+                          : controller.currentOrder.value.status == Constant.orderShipped
+                              ? "Waiting for restaurant handover".tr
+                              : controller.currentOrder.value.status == Constant.orderInTransit
                           ? "Reached the Customers Door Steps".tr
                           : "Order Delivered",
                   textAlign: TextAlign.center,

@@ -1,78 +1,119 @@
+import 'dart:convert';
 import 'package:driver/app/chat_screens/chat_screen.dart';
-import 'package:driver/constant/collection_name.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/models/inbox_model.dart';
+import 'package:driver/models/order_model.dart';
 import 'package:driver/models/user_model.dart';
+import 'package:driver/services/api_service.dart';
 import 'package:driver/themes/app_them_data.dart';
 import 'package:driver/themes/responsive.dart';
 import 'package:driver/utils/dark_theme_provider.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 import 'package:driver/utils/network_image_widget.dart';
-import 'package:driver/widget/firebase_pagination/src/firestore_pagination.dart';
-import 'package:driver/widget/firebase_pagination/src/models/view_type.dart';
 import 'package:driver/widget/translated_text.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 
-class DriverInboxScreen extends StatelessWidget {
+class DriverInboxScreen extends StatefulWidget {
   const DriverInboxScreen({super.key});
+
+  @override
+  State<DriverInboxScreen> createState() => _DriverInboxScreenState();
+}
+
+class _DriverInboxScreenState extends State<DriverInboxScreen> {
+  late Future<List<InboxModel>> _threadsFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _threadsFuture = _fetchThreads();
+  }
+
+  Future<List<InboxModel>> _fetchThreads() async {
+    try {
+      final api = ApiService();
+      final response = await api.get(
+        '/chat/threads',
+        queryParams: {
+          'chatType': Constant.userRoleDriver,
+          'type': 'orderChat',
+        },
+      );
+      if (api.isSuccess(response)) {
+        final decoded = jsonDecode(response.body);
+        final List<dynamic> list = decoded is List
+            ? decoded
+            : (decoded is Map && decoded['threads'] is List
+                ? decoded['threads']
+                : (decoded is Map && decoded['data'] is List ? decoded['data'] : []));
+        return list
+            .whereType<Map<String, dynamic>>()
+            .map((e) => InboxModel.fromJson(e))
+            .toList();
+      }
+    } catch (_) {}
+    return [];
+  }
 
   @override
   Widget build(BuildContext context) {
     final themeChange = Provider.of<DarkThemeProvider>(context);
     return Scaffold(
-      // appBar: AppBar(
-      //   backgroundColor: themeChange.getThem() ? AppThemeData.surfaceDark : AppThemeData.surface,
-      //   centerTitle: false,
-      //   titleSpacing: 0,
-      //   title: TranslatedText(
-      //     "Driver Inbox",
-      //     textAlign: TextAlign.start,
-      //     style: TextStyle(
-      //       fontFamily: AppThemeData.medium,
-      //       fontSize: 16,
-      //       color: themeChange.getThem() ? AppThemeData.grey50 : AppThemeData.grey900,
-      //     ),
-      //   ),
-      // ),
-      body: FirestorePagination(
-        query: FireStoreUtils.fireStore
-            .collection(CollectionName.chat)
-            .where("sender_receiver_id", arrayContains: FireStoreUtils.getCurrentUid())
-            .where('chatType', isEqualTo: Constant.userRoleDriver)
-            .where('type', isEqualTo: 'orderChat')
-            .orderBy('createdAt', descending: true),
-        //item builder type is compulsory.
-        physics: const BouncingScrollPhysics(),
-        itemBuilder: (context, documentSnapshots, index) {
-          final data = documentSnapshots[index].data() as Map<String, dynamic>?;
-          InboxModel inboxModel = InboxModel.fromJson(data!);
+      body: FutureBuilder<List<InboxModel>>(
+        future: _threadsFuture,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return Constant.loader();
+          }
+          final threads = snapshot.data ?? [];
+          if (threads.isEmpty) {
+            return Constant.showEmptyView(message: "No Conversion found");
+          }
+          return ListView.builder(
+            shrinkWrap: true,
+            physics: const BouncingScrollPhysics(),
+            itemCount: threads.length,
+            itemBuilder: (context, index) {
+              InboxModel inboxModel = threads[index];
 
-          return FutureBuilder<UserModel?>(
-              future: FireStoreUtils.getUserProfile(inboxModel.receiverId == FireStoreUtils.getCurrentUid() ? inboxModel.senderId! : inboxModel.receiverId!),
+          return FutureBuilder<OrderModel?>(
+              future: (inboxModel.orderId != null && inboxModel.orderId!.isNotEmpty)
+                  ? FireStoreUtils.getOrderById(inboxModel.orderId!)
+                  : Future.value(null),
               builder: (context, snapshot) {
-                if (!snapshot.hasData || snapshot.hasError || snapshot.connectionState == ConnectionState.waiting) {
+                if (snapshot.connectionState == ConnectionState.waiting || snapshot.hasError) {
                   return SizedBox();
                 } else {
-                  UserModel? customerData = snapshot.data;
+                  UserModel? customerData = snapshot.data?.author;
+                  final customerId = customerData?.id ??
+                      (inboxModel.receiverId == FireStoreUtils.getCurrentUid()
+                          ? inboxModel.senderId
+                          : inboxModel.receiverId) ??
+                      '';
+                  final customerName = (customerData?.fullName().trim().isNotEmpty ?? false)
+                      ? customerData!.fullName()
+                      : 'Customer';
                   return InkWell(
                     onTap: () async {
-                      ShowToastDialog.showLoader("Please wait");
-                      UserModel? driverData = await FireStoreUtils.getUserProfile(FireStoreUtils.getCurrentUid());
-
-                      ShowToastDialog.closeLoader();
+                      UserModel? driverData = Constant.userModel;
+                      if (driverData == null) {
+                        ShowToastDialog.showLoader("Please wait");
+                        driverData = await FireStoreUtils.getUserProfile(FireStoreUtils.getCurrentUid());
+                        ShowToastDialog.closeLoader();
+                      }
 
                       Get.to(const ChatScreen(), arguments: {
-                        "senderName": driverData!.fullName(),
-                        "senderId": driverData.id,
-                        "senderProfileUrl": driverData.profilePictureURL,
-                        "receivedName": customerData!.fullName(),
-                        "receivedId": customerData.id,
-                        "receivedProfileUrl": customerData.profilePictureURL,
+                        "senderName": driverData?.fullName() ?? "",
+                        "senderId": driverData?.id ?? FireStoreUtils.getCurrentUid(),
+                        "senderProfileUrl": driverData?.profilePictureURL ?? "",
+                        "receivedName": customerName,
+                        "receivedId": customerId,
+                        "receivedProfileUrl": customerData?.profilePictureURL ?? "",
                         "orderId": inboxModel.orderId,
-                        "token": customerData.fcmToken,
+                        "token": customerData?.fcmToken,
                         "chatType": Constant.userRoleDriver,
                       });
                     },
@@ -107,7 +148,7 @@ class DriverInboxScreen extends StatelessWidget {
                                       children: [
                                         Expanded(
                                           child: TranslatedText(
-                                            "${customerData?.fullName()}",
+                                            customerName,
                                             textAlign: TextAlign.start,
                                             style: TextStyle(
                                               fontFamily: AppThemeData.semiBold,
@@ -150,16 +191,9 @@ class DriverInboxScreen extends StatelessWidget {
                   );
                 }
               });
+            },
+          );
         },
-
-        shrinkWrap: true,
-        onEmpty: Constant.showEmptyView(message: "No Conversion found"),
-        // orderBy is compulsory to enable pagination
-        //Change types customerId
-        viewType: ViewType.list,
-        initialLoader: Constant.loader(),
-        // to fetch real-time data
-        isLive: true,
       ),
     );
   }

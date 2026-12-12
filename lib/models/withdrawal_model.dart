@@ -1,4 +1,4 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:driver/utils/timestamp.dart';
 
 class WithdrawalModel {
   String? amount;
@@ -18,11 +18,11 @@ class WithdrawalModel {
     adminNote = json['adminNote'];
     note = json['note'];
     id = json['id'];
-    paidDate = json['paidDate'];
-    paymentStatus = json['paymentStatus'];
-    vendorID = json['vendorID'];
+    paidDate = Timestamp.tryParse(json['paidDate'] ?? json['paidAt'] ?? json['createdAt']);
+    paymentStatus = json['paymentStatus'] ?? json['status'];
+    vendorID = json['vendorID'] ?? json['vendorId'];
     withdrawMethod = json['withdrawMethod'];
-    driverID = json['driverID'];
+    driverID = json['driverID'] ?? json['userId'];
   }
 
   Map<String, dynamic> toJson() {
@@ -31,7 +31,7 @@ class WithdrawalModel {
     data['adminNote'] = adminNote;
     data['note'] = note;
     data['id'] = id;
-    data['paidDate'] = paidDate;
+    data['paidDate'] = paidDate?.toJson();
     data['paymentStatus'] = paymentStatus;
     data['vendorID'] = vendorID;
     data['driverID'] = driverID;

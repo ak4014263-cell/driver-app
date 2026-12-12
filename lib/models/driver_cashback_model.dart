@@ -1,4 +1,4 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:driver/utils/timestamp.dart';
 
 class DriverCashbackModel {
   bool? allDrivers;
@@ -36,6 +36,7 @@ class DriverCashbackModel {
   });
 
   factory DriverCashbackModel.fromJson(Map<String, dynamic> json) {
+    final minPurchase = json['minumumPurchaseAmount'] ?? json['minimumPurchaseAmount'];
     return DriverCashbackModel(
       allDrivers: json['allDrivers'],
       allPayment: json['allPayment'],
@@ -43,14 +44,14 @@ class DriverCashbackModel {
       cashbackValue: (json['cashbackValue'] != null) ? double.tryParse(json['cashbackValue'].toString()) : null,
       cashbackType: json['cashbackType'] ?? '',
       driverIds: json['driverIds'] != null ? List<String>.from(json['driverIds']) : null,
-      endDate: json['endDate'] is Timestamp ? json['endDate'] as Timestamp : null,
+      endDate: Timestamp.tryParse(json['endDate']),
       id: json['id'],
       isEnabled: json['isEnabled'],
       maximumDiscount: (json['maximumDiscount'] != null) ? double.tryParse(json['maximumDiscount'].toString()) : null,
-      minimumPurchaseAmount: (json['minumumPurchaseAmount'] != null) ? double.tryParse(json['minumumPurchaseAmount'].toString()) : null,
+      minimumPurchaseAmount: minPurchase != null ? double.tryParse(minPurchase.toString()) : null,
       paymentMethods: json['paymentMethods'] != null ? List<String>.from(json['paymentMethods']) : null,
-      redeemLimit: int.parse("${json['redeemLimit'] ?? 0}"),
-      startDate: json['startDate'] is Timestamp ? json['startDate'] as Timestamp : null,
+      redeemLimit: int.tryParse("${json['redeemLimit'] ?? 0}") ?? 0,
+      startDate: Timestamp.tryParse(json['startDate']),
       title: json['title'],
     );
   }

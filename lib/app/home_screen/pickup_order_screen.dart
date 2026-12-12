@@ -338,10 +338,15 @@ class PickupOrderScreen extends StatelessWidget {
                         ShowToastDialog.showToast("Conform pickup order");
                       } else {
                         ShowToastDialog.showLoader("Please wait");
-                        controller.orderModel.value.status = Constant.orderInTransit;
-                        await FireStoreUtils.setOrder(controller.orderModel.value);
+                        final pickedUp = await FireStoreUtils.pickupOrder(
+                            controller.orderModel.value.id ?? '');
                         ShowToastDialog.closeLoader();
-                        Get.back(result: true);
+                        if (pickedUp) {
+                          controller.orderModel.value.status = Constant.orderInTransit;
+                          Get.back(result: true);
+                        } else {
+                          ShowToastDialog.showToast("Unable to confirm pickup. Please try again.");
+                        }
                       }
                     },
                     child: Container(

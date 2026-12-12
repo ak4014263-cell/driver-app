@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:driver/constant/collection_name.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/models/payment_model/flutter_wave_model.dart';
 import 'package:driver/models/payment_model/paypal_model.dart';
@@ -8,6 +7,8 @@ import 'package:driver/models/payment_model/razorpay_model.dart';
 import 'package:driver/models/payment_model/stripe_model.dart';
 import 'package:driver/models/user_model.dart';
 import 'package:driver/models/withdraw_method_model.dart';
+import 'package:driver/services/api_config_driver.dart';
+import 'package:driver/services/api_service.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 
 class WithdrawMethodSetupController extends GetxController {
@@ -30,7 +31,6 @@ class WithdrawMethodSetupController extends GetxController {
 
   @override
   void onInit() {
-    // TODO: implement onInit
     getPaymentMethod();
 
     super.onInit();
@@ -49,19 +49,19 @@ class WithdrawMethodSetupController extends GetxController {
           withdrawMethodModel.value = value;
 
           if (withdrawMethodModel.value.flutterWave != null) {
-            accountNumberFlutterWave.value.text = withdrawMethodModel.value.flutterWave!.accountNumber.toString();
-            bankCodeFlutterWave.value.text = withdrawMethodModel.value.flutterWave!.bankCode.toString();
+            accountNumberFlutterWave.value.text = withdrawMethodModel.value.flutterWave!.accountNumber ?? '';
+            bankCodeFlutterWave.value.text = withdrawMethodModel.value.flutterWave!.bankCode ?? '';
           }
 
           if (withdrawMethodModel.value.paypal != null) {
-            emailPaypal.value.text = withdrawMethodModel.value.paypal!.email.toString();
+            emailPaypal.value.text = withdrawMethodModel.value.paypal!.email ?? '';
           }
 
           if (withdrawMethodModel.value.razorpay != null) {
-            accountIdRazorPay.value.text = withdrawMethodModel.value.razorpay!.accountId.toString();
+            accountIdRazorPay.value.text = withdrawMethodModel.value.razorpay!.accountId ?? '';
           }
           if (withdrawMethodModel.value.stripe != null) {
-            accountIdStripe.value.text = withdrawMethodModel.value.stripe!.accountId.toString();
+            accountIdStripe.value.text = withdrawMethodModel.value.stripe!.accountId ?? '';
           }
         }
       },
@@ -73,40 +73,60 @@ class WithdrawMethodSetupController extends GetxController {
   Future<void> getPaymentSettings() async {
     if (Constant.userModel?.userBankDetails != null) {
       userBankDetails.value = Constant.userModel!.userBankDetails!;
-      isBankDetailsAdded.value = userBankDetails.value.accountNumber == '' ? false : true;
+      isBankDetailsAdded.value = userBankDetails.value.accountNumber.isNotEmpty;
     }
 
-    await FireStoreUtils.fireStore.collection(CollectionName.settings).doc("razorpaySettings").get().then((user) {
+    final api = ApiService();
+    Map<String, dynamic> settingsBundle = {};
+    try {
+      final res = await api.get(ApiConfig.settings, needsAuth: false);
+      if (api.isSuccess(res)) {
+        settingsBundle = api.parseResponse(res);
+      }
+    } catch (e) {
+      debugPrint(e.toString());
+    }
+
+    Map<String, dynamic>? getSetting(String key) {
+      final val = settingsBundle[key];
+      return val is Map<String, dynamic> ? val : null;
+    }
+
+    final razorData = getSetting('razorpaySettings');
+    if (razorData != null) {
       try {
-        razorPayModel.value = RazorPayModel.fromJson(user.data() ?? {});
+        razorPayModel.value = RazorPayModel.fromJson(razorData);
       } catch (e) {
-        debugPrint('FireStoreUtils.getUserByID failed to parse user object ${user.id}');
+        debugPrint('Failed to parse razorpaySettings: $e');
       }
-    });
+    }
 
-    await FireStoreUtils.fireStore.collection(CollectionName.settings).doc("paypalSettings").get().then((paypalData) {
+    final paypalData = getSetting('paypalSettings');
+    if (paypalData != null) {
       try {
-        paypalDataModel.value = PayPalModel.fromJson(paypalData.data() ?? {});
+        paypalDataModel.value = PayPalModel.fromJson(paypalData);
       } catch (error) {
         debugPrint(error.toString());
       }
-    });
+    }
 
-    await FireStoreUtils.fireStore.collection(CollectionName.settings).doc("stripeSettings").get().then((paypalData) {
+    final stripeData = getSetting('stripeSettings');
+    if (stripeData != null) {
       try {
-        stripeSettingData.value = StripeModel.fromJson(paypalData.data() ?? {});
+        stripeSettingData.value = StripeModel.fromJson(stripeData);
       } catch (error) {
         debugPrint(error.toString());
       }
-    });
+    }
 
-    await FireStoreUtils.fireStore.collection(CollectionName.settings).doc("flutterWave").get().then((paypalData) {
+    final flutterWaveData = getSetting('flutterWave');
+    if (flutterWaveData != null) {
       try {
-        flutterWaveSettingData.value = FlutterWaveModel.fromJson(paypalData.data() ?? {});
+        flutterWaveSettingData.value = FlutterWaveModel.fromJson(flutterWaveData);
       } catch (error) {
         debugPrint(error.toString());
       }
-    });
+    }
     isLoading.value = false;
   }
 }

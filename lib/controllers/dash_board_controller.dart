@@ -1,12 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:developer';
 
-import 'package:cloud_firestore/cloud_firestore.dart' hide Constant;
-import 'package:driver/constant/collection_name.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/models/order_model.dart';
 import 'package:driver/models/user_model.dart';
+import 'package:driver/services/api_service.dart';
 import 'package:driver/services/driver_realtime_api.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 import 'package:driver/utils/preferences.dart';
@@ -52,6 +52,7 @@ class DashBoardController extends GetxController {
   }
 
   Rx<UserModel> userModel = UserModel().obs;
+  RxList<OrderModel> activeOrders = <OrderModel>[].obs;
 
   DateTime? currentBackPressTime;
   RxBool canPopNow = false.obs;
@@ -59,15 +60,12 @@ class DashBoardController extends GetxController {
   Future<void> getUser() async {
     // Wait for UI so the prominent disclosure dialog can present.
     await SchedulerBinding.instance.endOfFrame;
+    final profile = await FireStoreUtils.getUserProfile(FireStoreUtils.getCurrentUid());
+    if (profile != null) {
+      userModel.value = profile;
+      Constant.userModel = profile;
+    }
     await updateCurrentLocation();
-    FireStoreUtils.fireStore.collection(CollectionName.users).doc(FireStoreUtils.getCurrentUid()).snapshots().listen(
-      (event) {
-        if (event.exists) {
-          userModel.value = UserModel.fromJson(event.data()!);
-          Constant.userModel = UserModel.fromJson(event.data()!);
-        }
-      },
-    );
   }
 
   RxString isDarkMode = "Light".obs;
@@ -85,40 +83,35 @@ class DashBoardController extends GetxController {
   }
 
   Future<void> updateDriverOrder() async {
-    Timestamp startTimestamp = Timestamp.now();
-    DateTime currentDate = startTimestamp.toDate();
-    currentDate = currentDate.subtract(const Duration(hours: 3));
-    startTimestamp = Timestamp.fromDate(currentDate);
-
-    List<OrderModel> orders = [];
-
-    await FireStoreUtils.fireStore
-        .collection(CollectionName.restaurantOrders)
-        .where('status', whereIn: [Constant.orderAccepted, Constant.orderRejected])
-        .where('createdAt', isGreaterThan: startTimestamp)
-        .get()
-        .then((value) async {
-          await Future.forEach(value.docs, (QueryDocumentSnapshot<Map<String, dynamic>> element) {
-            try {
-              orders.add(OrderModel.fromJson(element.data()));
-            } catch (e, s) {
-              print('watchOrdersStatus parse error ${element.id}$e $s');
-            }
-          });
-        });
-
-    // Only bump triggerDelivery — never full-document set() (avoids stale status overwrites).
-    for (final order in orders) {
-      final id = order.id;
-      if (id == null || id.isEmpty) continue;
-      try {
-        await FireStoreUtils.fireStore
-            .collection(CollectionName.restaurantOrders)
-            .doc(id)
-            .update({'triggerDelivery': Timestamp.now()});
-      } catch (e) {
-        log('updateDriverOrder trigger bump failed for $id: $e');
+    try {
+      final api = ApiService();
+      final response = await api.get('/drivers/me/orders/active');
+      if (api.isSuccess(response) && response.body.isNotEmpty) {
+        final decoded = jsonDecode(response.body);
+        final List<dynamic> list = decoded is List
+            ? decoded
+            : (decoded is Map && decoded['orders'] is List
+                ? decoded['orders']
+                : (decoded is Map && decoded['data'] is List ? decoded['data'] : []));
+        final List<OrderModel> parsed = [];
+        for (final element in list) {
+          if (element is Map<String, dynamic>) {
+            parsed.add(OrderModel.fromJson(element));
+          }
+        }
+        activeOrders.assignAll(parsed);
+        final ids = parsed
+            .map((o) => o.id)
+            .whereType<String>()
+            .where((id) => id.isNotEmpty)
+            .toList();
+        userModel.value.inProgressOrderID = ids;
+        if (Constant.userModel != null) {
+          Constant.userModel!.inProgressOrderID = ids;
+        }
       }
+    } catch (e) {
+      log('updateDriverOrder error: $e');
     }
   }
 
@@ -157,6 +150,10 @@ class DashBoardController extends GetxController {
     await FireStoreUtils.updateUser(userModel.value);
     Constant.userModel = userModel.value;
 
+    if (!isOnline) {
+      await _stopBackgroundLocationUpdates();
+    }
+
     if (Constant.useRedisDriverPresence) {
       if (isOnline) {
         final ok = await DriverRealtimeApi.setDriverPresence();
@@ -172,6 +169,19 @@ class DashBoardController extends GetxController {
       }
     } else if (isOnline) {
       await updateCurrentLocation();
+    }
+  }
+
+  Future<void> _stopBackgroundLocationUpdates() async {
+    await _locationSubscription?.cancel();
+    _locationSubscription = null;
+    _locationHeartbeatTimer?.cancel();
+    _locationHeartbeatTimer = null;
+    _pendingRedisLocation = null;
+    try {
+      await location.enableBackgroundMode(enable: false);
+    } catch (e) {
+      log('Failed to disable background location mode: $e');
     }
   }
 

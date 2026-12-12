@@ -9,55 +9,37 @@ import 'package:driver/models/language_model.dart';
 import 'package:driver/services/audio_player_service.dart';
 import 'package:driver/services/localization_service.dart';
 import 'package:driver/services/settings_api.dart';
+import 'package:driver/services/socket_service.dart';
 import 'package:driver/themes/safe_bottom_app_builder.dart';
 import 'package:driver/themes/styles.dart';
 import 'package:driver/utils/dark_theme_provider.dart';
 
-import 'package:driver/utils/fire_store_utils.dart';
 import 'package:driver/utils/notification_service.dart';
 import 'package:driver/utils/preferences.dart';
-import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 
 void main() async {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized(); //<= the key is here
-    FirebaseApp firebaseApp = await Firebase.initializeApp(
+    await Firebase.initializeApp(
       options: DefaultFirebaseOptions.currentPlatform,
     );
     FirebaseMessaging.onBackgroundMessage(firebaseMessageBackgroundHandle);
-
-    if (currentEnv == FirebaseEnv.defaultDb) {
-      FireStoreUtils.instance.init(firebaseApp);
-    } else {
-      FireStoreUtils.instance.init(firebaseApp, databaseId: 'staging'); // pass databaseId if named DB
-    }
-
-    await FirebaseAppCheck.instance.activate(
-      webProvider: ReCaptchaV3Provider('recaptcha-v3-site-key'),
-      androidProvider: kDebugMode ? AndroidProvider.debug : AndroidProvider.playIntegrity,
-      appleProvider: kDebugMode ? AppleProvider.debug : AppleProvider.appAttest,
-    );
-
-    if (kDebugMode) {
-      try {
-        final debugToken = await FirebaseAppCheck.instance.getToken(true);
-        debugPrint('APP CHECK DEBUG TOKEN (add in Firebase Console > App Check > Manage debug tokens):');
-        debugPrint(debugToken ?? 'null');
-      } catch (e) {
-        debugPrint('App Check debug token error: $e');
-      }
-    }
     await Preferences.initPref();
+  try {
+    await dotenv.load(fileName: ".env");
+  } catch (_) {}
     SettingsApi.prefetch();
     // _initLanguage();
     runApp(const MyApp());
-  }, (error, stackTrace) {});
+  }, (error, stackTrace) {
+    debugPrint('Uncaught zone error: $error\n$stackTrace');
+  });
 }
 
 // Future<void> _initLanguage() async {
@@ -112,8 +94,12 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.paused) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.resumed) {
       AudioPlayerService.initAudio();
+    }
+    if (state == AppLifecycleState.resumed) {
+      // A backgrounded app's socket is usually dead; reconnect so new offers and order updates keep flowing.
+      SocketService().ensureConnected();
     }
     getCurrentAppTheme();
   }

@@ -39,7 +39,7 @@ class Documents {
   Documents.fromJson(Map<String, dynamic> json) {
     frontImage = json['frontImage'];
     status = json['status'];
-    documentId = json['documentId'];
+    documentId = json['documentId'] ?? json['documentTypeId'];
     backImage = json['backImage'];
   }
 
