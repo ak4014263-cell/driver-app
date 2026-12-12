@@ -75,3 +75,18 @@ jobs:
         with:
           name: tangzo-driver-ios
           path: build/ios/ipa/*.ipa
+
+      - name: Upload to TestFlight / App Store Connect (if ASC API key secrets are set)
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
+        run: |
+          if [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -n "$ASC_PRIVATE_KEY_BASE64" ]; then
+            mkdir -p ~/.appstoreconnect/private_keys
+            echo "$ASC_PRIVATE_KEY_BASE64" | base64 --decode > ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
+            IPA_FILE=$(ls build/ios/ipa/*.ipa | head -n 1)
+            xcrun altool --upload-app --type ios -f "$IPA_FILE" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+          else
+            echo "Skipping TestFlight upload (ASC_KEY_ID / ASC_ISSUER_ID / ASC_PRIVATE_KEY_BASE64 not set)."
+          fi
