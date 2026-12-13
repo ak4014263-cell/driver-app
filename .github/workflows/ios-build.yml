@@ -53,7 +53,8 @@ jobs:
             echo "$APPLE_CERT_BASE64" | base64 --decode > $RUNNER_TEMP/cert.p12
             security import $RUNNER_TEMP/cert.p12 -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
             security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-            security list-keychains -d user -s "$KEYCHAIN_PATH"
+            security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain
+            security default-keychain -s "$KEYCHAIN_PATH"
 
             mkdir -p ~/.appstoreconnect/private_keys
             echo "$ASC_PRIVATE_KEY_BASE64" | base64 --decode > ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
@@ -77,10 +78,9 @@ jobs:
             flutter build ios --release --no-codesign
             xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Release -sdk iphoneos \
               -archivePath build/ios/archive/Runner.xcarchive archive \
-              -allowProvisioningUpdates \
-              -authenticationKeyPath "$P8_PATH" \
-              -authenticationKeyID "$ASC_KEY_ID" \
-              -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY=""
             xcodebuild -exportArchive \
               -archivePath build/ios/archive/Runner.xcarchive \
               -exportOptionsPlist ios/ExportOptions.plist \
