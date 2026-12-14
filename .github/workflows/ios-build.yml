@@ -75,7 +75,7 @@ jobs:
           </plist>
           EOF
 
-            flutter build ios --release --no-codesign
+            flutter build ios --release --no-codesign --obfuscate --split-debug-info=build/ios/symbols
             xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Release -sdk iphoneos \
               -archivePath build/ios/archive/Runner.xcarchive archive \
               CODE_SIGNING_ALLOWED=NO \
@@ -90,7 +90,7 @@ jobs:
               -authenticationKeyID "$ASC_KEY_ID" \
               -authenticationKeyIssuerID "$ASC_ISSUER_ID"
           else
-            flutter build ios --release --no-codesign
+            flutter build ios --release --no-codesign --obfuscate --split-debug-info=build/ios/symbols
             mkdir -p build/ios/ipa/Payload
             cp -R build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
             cd build/ios/ipa && zip -qr tangzo-driver-unsigned.ipa Payload

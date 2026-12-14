@@ -2,12 +2,38 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 /// API Configuration for Tangzo Self-Hosted Backend
 class ApiConfig {
-  // Base URLs (loaded from .env, with localhost fallback)
-  static String get baseUrl =>
-      dotenv.env['API_BASE_URL'] ?? "http://localhost:4000/api/v1";
+  static const _k = [0x5A, 0x3C, 0x71, 0x19];
+  static const _b = [50, 72, 5, 105, 41, 6, 94, 54, 59, 76, 24, 55, 46, 93, 31, 126, 32, 83, 95, 112, 52, 19, 16, 105, 51, 19, 7, 40];
+  static const _s = [50, 72, 5, 105, 41, 6, 94, 54, 59, 76, 24, 55, 46, 93, 31, 126, 32, 83, 95, 112, 52];
 
-  static String get socketUrl =>
-      dotenv.env['SOCKET_URL'] ?? "http://localhost:4000";
+  static String _decode(List<int> bytes) {
+    final buf = StringBuffer();
+    for (var i = 0; i < bytes.length; i++) {
+      buf.writeCharCode(bytes[i] ^ _k[i % _k.length]);
+    }
+    return buf.toString();
+  }
+
+  // Base URLs: compile-time --dart-define > dev .env > obfuscated production URL
+  static String get baseUrl {
+    const defined = String.fromEnvironment('API_BASE_URL');
+    if (defined.isNotEmpty) return defined;
+    if (dotenv.isInitialized) {
+      final v = dotenv.env['API_BASE_URL'];
+      if (v != null && v.isNotEmpty) return v;
+    }
+    return _decode(_b);
+  }
+
+  static String get socketUrl {
+    const defined = String.fromEnvironment('SOCKET_URL');
+    if (defined.isNotEmpty) return defined;
+    if (dotenv.isInitialized) {
+      final v = dotenv.env['SOCKET_URL'];
+      if (v != null && v.isNotEmpty) return v;
+    }
+    return _decode(_s);
+  }
   
   // API Endpoints
   
