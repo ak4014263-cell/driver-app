@@ -1148,18 +1148,7 @@ class FireStoreUtils {
   }
 
   static Future<String> _uploadFileToBackend(File file, String folder) async {
-    final token = Preferences.getString(Preferences.accessToken);
-    final request = http.MultipartRequest(
-      'POST',
-      Uri.parse('${ApiConfig.baseUrl}${ApiConfig.upload}'),
-    );
-    if (token.isNotEmpty) {
-      request.headers['Authorization'] = 'Bearer $token';
-    }
-    request.fields['folder'] = folder;
-    request.files.add(await http.MultipartFile.fromPath('file', file.path));
-    final streamed = await request.send();
-    final response = await http.Response.fromStream(streamed);
+    final response = await ApiService().uploadFile(file);
     if (response.statusCode >= 200 && response.statusCode < 300) {
       final data = jsonDecode(response.body);
       if (data is Map && data['url'] != null) {
