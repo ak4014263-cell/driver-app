@@ -110,8 +110,16 @@ jobs:
       
       - name: Build iOS without code signing
         run: |
-          flutter build ios --release --no-codesign
-          echo "✅ Flutter build complete"
+          for attempt in 1 2 3; do
+            echo "Flutter iOS build attempt $attempt..."
+            if flutter build ios --release --no-codesign; then
+              echo "✅ Flutter build complete"
+              exit 0
+            fi
+            echo "⚠️ Attempt $attempt failed (e.g. SPM download glitch), retrying in 10s..."
+            sleep 10
+          done
+          exit 1
       
       - name: Create Archive with Xcode
         working-directory: ios
