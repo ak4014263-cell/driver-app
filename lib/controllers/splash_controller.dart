@@ -18,7 +18,8 @@ import 'package:get/get.dart';
 class SplashController extends GetxController {
   @override
   void onInit() {
-    Timer(const Duration(seconds: 1), () => redirectScreen());
+    // Remove artificial delay - redirect immediately
+    redirectScreen();
     super.onInit();
   }
 
