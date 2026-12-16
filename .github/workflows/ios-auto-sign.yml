@@ -1,0 +1,163 @@
+name: iOS Build - Automatic Signing
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload_testflight:
+        description: 'Upload to TestFlight'
+        required: false
+        default: 'false'
+
+jobs:
+  build-ios:
+    name: Build iOS with Automatic Signing
+    runs-on: macos-latest
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+      
+      - name: Install dependencies
+        run: flutter pub get
+      
+      - name: Setup Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: 'latest-stable'
+      
+      - name: Build iOS with Flutter
+        run: |
+          flutter build ios --release --no-codesign
+          echo "✅ Flutter build complete"
+      
+      - name: Setup Keychain
+        env:
+          APPLE_CERT_DATA: ${{ secrets.APPLE_CERT_DATA }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+        run: |
+          # Create keychain
+          security create-keychain -p actions build.keychain
+          security default-keychain -s build.keychain
+          security unlock-keychain -p actions build.keychain
+          security set-keychain-settings -t 3600 -u build.keychain
+          
+          # Import certificate if available
+          if [ -n "$APPLE_CERT_DATA" ]; then
+            echo "$APPLE_CERT_DATA" | base64 --decode > certificate.p12
+            security import certificate.p12 -k build.keychain -P "$APPLE_CERT_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k actions build.keychain
+            rm certificate.p12
+            echo "✅ Certificate imported"
+          else
+            echo "⚠️ No certificate provided, will use automatic signing"
+          fi
+      
+      - name: Build Archive
+        working-directory: ios
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APP_SPECIFIC_PASSWORD: ${{ secrets.APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          # Update project to use automatic signing
+          if [ -n "$APPLE_TEAM_ID" ]; then
+            sed -i '' "s/DEVELOPMENT_TEAM = .*/DEVELOPMENT_TEAM = $APPLE_TEAM_ID;/g" Runner.xcodeproj/project.pbxproj
+            sed -i '' 's/CODE_SIGN_STYLE = Manual/CODE_SIGN_STYLE = Automatic/g' Runner.xcodeproj/project.pbxproj
+            echo "✅ Configured automatic signing with Team ID: $APPLE_TEAM_ID"
+          fi
+          
+          # Build archive
+          xcodebuild clean archive \
+            -workspace Runner.xcworkspace \
+            -scheme Runner \
+            -sdk iphoneos \
+            -configuration Release \
+            -archivePath build/Runner.xcarchive \
+            -allowProvisioningUpdates \
+            ${APPLE_TEAM_ID:+-authenticationKeyPath ../AuthKey_9483XN6XQA.p8} \
+            ${APPLE_TEAM_ID:+-authenticationKeyID 9483XN6XQA} \
+            ${APPLE_TEAM_ID:+-authenticationKeyIssuerID ${{ secrets.APP_STORE_ISSUER_ID }}} \
+            | tee build.log
+          
+          if [ ${PIPESTATUS[0]} -eq 0 ]; then
+            echo "✅ Archive created successfully"
+          else
+            echo "❌ Archive failed"
+            tail -100 build.log
+            exit 1
+          fi
+      
+      - name: Export IPA
+        working-directory: ios
+        run: |
+          # Create export options
+          cat > ExportOptions.plist << EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>method</key>
+              <string>app-store</string>
+              <key>teamID</key>
+              <string>${{ secrets.APPLE_TEAM_ID }}</string>
+              <key>uploadBitcode</key>
+              <false/>
+              <key>compileBitcode</key>
+              <false/>
+              <key>uploadSymbols</key>
+              <true/>
+              <key>signingStyle</key>
+              <string>automatic</string>
+              <key>destination</key>
+              <string>export</string>
+          </dict>
+          </plist>
+          EOF
+          
+          xcodebuild -exportArchive \
+            -archivePath build/Runner.xcarchive \
+            -exportOptionsPlist ExportOptions.plist \
+            -exportPath build/ipa \
+            -allowProvisioningUpdates \
+            ${APPLE_TEAM_ID:+-authenticationKeyPath ../AuthKey_9483XN6XQA.p8} \
+            ${APPLE_TEAM_ID:+-authenticationKeyID 9483XN6XQA} \
+            ${APPLE_TEAM_ID:+-authenticationKeyIssuerID ${{ secrets.APP_STORE_ISSUER_ID }}}
+          
+          echo "✅ IPA exported"
+          ls -lh build/ipa/
+      
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v3
+        with:
+          name: tangzo-driver-ios-v1.0.8-build34
+          path: ios/build/ipa/*.ipa
+          retention-days: 30
+      
+      - name: Upload to TestFlight
+        if: github.event.inputs.upload_testflight == 'true'
+        working-directory: ios/build/ipa
+        env:
+          APP_STORE_ISSUER_ID: ${{ secrets.APP_STORE_ISSUER_ID }}
+        run: |
+          # Copy API key
+          cp ../../../AuthKey_9483XN6XQA.p8 .
+          
+          # Upload using altool with API key authentication
+          xcrun altool --upload-app \
+            --type ios \
+            --file *.ipa \
+            --apiKey 9483XN6XQA \
+            --apiIssuer "$APP_STORE_ISSUER_ID"
+          
+          echo "✅ Uploaded to TestFlight"
+      
+      - name: Cleanup
+        if: always()
+        run: |
+          security delete-keychain build.keychain || true
