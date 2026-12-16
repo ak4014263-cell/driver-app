@@ -72,7 +72,7 @@ jobs:
                      -allowProvisioningUpdates
       
       - name: Upload IPA Artifact
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
           name: tangzo-driver-ios-v1.0.8-build34
           path: ios/build/ipa/*.ipa
