@@ -44,16 +44,18 @@ jobs:
       - name: Install Provisioning Profile
         env:
           BUNDLE_ID: "com.tangzo.driver"
+          REPO_PROFILE: "ios/Tangzo_Driver_Distribution.mobileprovision"
           PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_DRIVER_PROVISIONING_PROFILE }}
-          API_KEY_ID: "9483XN6XQA"
-          ISSUER_ID: ${{ secrets.APP_STORE_ISSUER_ID }}
-          API_KEY: ${{ secrets.APP_STORE_API_KEY }}
+          API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID || '9483XN6XQA' }}
+          ISSUER_ID: ${{ secrets.APP_STORE_ISSUER_ID || secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          API_KEY: ${{ secrets.APP_STORE_API_KEY || secrets.APP_STORE_CONNECT_API_KEY }}
         run: |
           mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
           PROFILE_PATH="/tmp/active.mobileprovision"
+          INSTALLED=0
 
           if [ -n "$API_KEY" ] && [ -n "$ISSUER_ID" ]; then
-            node - <<'NODE'
+            if node - <<'NODE'
           const fs = require("fs"), crypto = require("crypto");
           const rawKey = (process.env.API_KEY || "").trim();
           const key = rawKey.includes("BEGIN PRIVATE KEY")
@@ -70,17 +72,30 @@ jobs:
               headers: { Authorization: "Bearer " + jwt }
             });
             const j = await r.json();
+            if (!r.ok) throw new Error("ASC API " + r.status + ": " + JSON.stringify(j));
             const bundles = new Map((j.included || []).filter(x => x.type === "bundleIds").map(x => [x.id, x.attributes.identifier]));
             const match = (j.data || []).find(p => p.attributes.profileState === "ACTIVE" && bundles.get(p.relationships?.bundleId?.data?.id) === process.env.BUNDLE_ID);
             if (!match || !match.attributes?.profileContent) throw new Error("No active App Store profile found for " + process.env.BUNDLE_ID);
             fs.writeFileSync("/tmp/active.mobileprovision", Buffer.from(match.attributes.profileContent, "base64"));
             console.log("Downloaded App Store profile UUID:", match.attributes.uuid);
-          })().catch(e => { console.error(e); process.exit(1); });
+          })().catch(e => { console.warn("ASC API fallback:", e.message); process.exit(1); });
           NODE
-          elif [ -n "$PROVISIONING_PROFILE_BASE64" ]; then
+            then
+              INSTALLED=1
+            fi
+          fi
+
+          if [ "$INSTALLED" -eq 0 ] && [ -f "$REPO_PROFILE" ]; then
+            cp "$REPO_PROFILE" "$PROFILE_PATH"
+            INSTALLED=1
+            echo "Using repository provisioning profile: $REPO_PROFILE"
+          elif [ "$INSTALLED" -eq 0 ] && [ -n "$PROVISIONING_PROFILE_BASE64" ]; then
             echo "$PROVISIONING_PROFILE_BASE64" | tr -d '\r\n ' | base64 --decode > "$PROFILE_PATH"
-          else
-            echo "ERROR: Neither APP_STORE_API_KEY nor provisioning profile secret is configured."
+            INSTALLED=1
+          fi
+
+          if [ "$INSTALLED" -eq 0 ]; then
+            echo "ERROR: Could not locate a valid provisioning profile."
             exit 1
           fi
 
@@ -175,9 +190,9 @@ jobs:
         if: (github.event.inputs.upload_testflight || 'true') != 'false'
         working-directory: ios/build/ipa
         env:
-          API_KEY_ID: "9483XN6XQA"
-          ISSUER_ID: ${{ secrets.APP_STORE_ISSUER_ID }}
-          API_KEY: ${{ secrets.APP_STORE_API_KEY }}
+          API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID || '9483XN6XQA' }}
+          ISSUER_ID: ${{ secrets.APP_STORE_ISSUER_ID || secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          API_KEY: ${{ secrets.APP_STORE_API_KEY || secrets.APP_STORE_CONNECT_API_KEY }}
         run: |
           if [ -z "$API_KEY" ] || [ -z "$ISSUER_ID" ]; then
             echo "⚠️ APP_STORE_API_KEY or APP_STORE_ISSUER_ID not set — skipping TestFlight upload (IPA artifact is attached above)."
