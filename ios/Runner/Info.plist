@@ -80,17 +80,17 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>This app needs access to camera permission</string>
+	<string>Tangzo Driver uses your camera to take a profile photo, upload vehicle and KYC verification documents, and capture delivery proof photos.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>This app needs access to location when open and in the background.</string>
+	<string>Tangzo Driver uses your location while online and during active deliveries so nearby orders can be assigned and customers can track delivery progress in real time.</string>
 	<key>NSLocationAlwaysUsageDescription</key>
-	<string>This app needs access to location when in the background.</string>
+	<string>Tangzo Driver uses your location during active deliveries to share live delivery progress with customers even when the app is in the background.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>This app needs access to location when open.</string>
+	<string>Tangzo Driver uses your location to show your position on the map, assign nearby delivery requests, and navigate to restaurants and customer addresses.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Used to capture audio for image picker plugin</string>
+	<string>Tangzo Driver uses the microphone only if you record a video while capturing proof or support media.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>This app needs access to your gallery photo.</string>
+	<string>Tangzo Driver uses your photo library so you can upload your profile picture and KYC or vehicle verification documents.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UIBackgroundModes</key>
