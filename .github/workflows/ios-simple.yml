@@ -41,7 +41,7 @@ jobs:
         run: |
           echo "Building with Team ID: $TEAM_ID"
           
-          # Build archive with automatic signing
+          # Build archive with automatic signing - no account needed
           xcodebuild \
             -workspace Runner.xcworkspace \
             -scheme Runner \
@@ -49,6 +49,7 @@ jobs:
             -configuration Release \
             -archivePath $PWD/build/Runner.xcarchive \
             -allowProvisioningUpdates \
+            -allowProvisioningDeviceRegistration \
             DEVELOPMENT_TEAM=$TEAM_ID \
             CODE_SIGN_STYLE=Automatic \
             archive
@@ -78,6 +79,8 @@ jobs:
               <true/>
               <key>signingStyle</key>
               <string>automatic</string>
+              <key>provisioningProfiles</key>
+              <dict/>
           </dict>
           </plist>
           EOF
@@ -88,7 +91,8 @@ jobs:
             -archivePath $PWD/build/Runner.xcarchive \
             -exportOptionsPlist ExportOptions.plist \
             -exportPath $PWD/build/ipa \
-            -allowProvisioningUpdates
+            -allowProvisioningUpdates \
+            -allowProvisioningDeviceRegistration
           
           echo "✅ IPA exported"
           ls -lh build/ipa/
@@ -119,4 +123,3 @@ jobs:
             --apiIssuer $ISSUER_ID
           
           echo "✅ Uploaded to TestFlight"
-
