@@ -1,0 +1,36 @@
+name: iOS Build Test (No Signing)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-test:
+    name: Test iOS Build Without Signing
+    runs-on: macos-latest
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+      
+      - name: Flutter doctor
+        run: flutter doctor -v
+      
+      - name: Install dependencies
+        run: flutter pub get
+      
+      - name: Analyze code
+        run: flutter analyze
+      
+      - name: Build iOS (no code sign)
+        run: flutter build ios --release --no-codesign
+      
+      - name: Build Summary
+        run: |
+          echo "✅ Flutter build successful!"
+          echo "Next step: Add certificates and use full workflow"
