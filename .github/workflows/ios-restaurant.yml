@@ -1,0 +1,101 @@
+name: iOS Build - Restaurant App
+
+on:
+  workflow_dispatch:  # Manual trigger
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'restaurant/**'
+      - '.github/workflows/ios-restaurant.yml'
+
+jobs:
+  build-ios:
+    name: Build iOS Restaurant App
+    runs-on: macos-latest
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      
+      - name: Setup Java
+        uses: actions/setup-java@v3
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+      
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.0'
+          channel: 'stable'
+          cache: true
+      
+      - name: Flutter doctor
+        run: flutter doctor -v
+      
+      - name: Install dependencies
+        working-directory: ./restaurant
+        run: flutter pub get
+      
+      - name: Setup Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: 'latest-stable'
+      
+      - name: Import Code-Signing Certificates
+        uses: Apple-Actions/import-codesign-certs@v2
+        with:
+          p12-file-base64: ${{ secrets.IOS_DISTRIBUTION_CERT_P12 }}
+          p12-password: ${{ secrets.IOS_DISTRIBUTION_CERT_PASSWORD }}
+      
+      - name: Download Provisioning Profile
+        env:
+          PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_RESTAURANT_PROVISIONING_PROFILE }}
+        run: |
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          echo "$PROVISIONING_PROFILE_BASE64" | base64 --decode > ~/Library/MobileDevice/Provisioning\ Profiles/restaurant.mobileprovision
+      
+      - name: Build iOS App
+        working-directory: ./restaurant
+        run: |
+          flutter build ios --release --no-codesign
+      
+      - name: Build IPA with Xcode
+        working-directory: ./restaurant/ios
+        run: |
+          xcodebuild -workspace Runner.xcworkspace \
+                     -scheme Runner \
+                     -sdk iphoneos \
+                     -configuration Release \
+                     -archivePath $PWD/build/Runner.xcarchive \
+                     clean archive
+          
+          xcodebuild -exportArchive \
+                     -archivePath $PWD/build/Runner.xcarchive \
+                     -exportOptionsPlist ${{ github.workspace }}/.github/workflows/ExportOptions.plist \
+                     -exportPath $PWD/build/ipa \
+                     -allowProvisioningUpdates
+      
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v3
+        with:
+          name: tangzo-restaurant-ios
+          path: restaurant/ios/build/ipa/*.ipa
+          retention-days: 30
+      
+      - name: Upload to TestFlight (Optional)
+        if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'
+        env:
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+        run: |
+          xcrun altool --upload-app \
+                       --type ios \
+                       --file restaurant/ios/build/ipa/Runner.ipa \
+                       --apiKey $APP_STORE_CONNECT_API_KEY_ID \
+                       --apiIssuer $APP_STORE_CONNECT_API_ISSUER_ID

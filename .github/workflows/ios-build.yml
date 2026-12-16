@@ -1,0 +1,131 @@
+name: Build iOS Apps
+
+on:
+  workflow_dispatch:  # Manual trigger
+  push:
+    branches: [ main ]
+    paths:
+      - 'customer/**'
+      - 'driver/**'
+      - 'restaurant/**'
+
+jobs:
+  build-customer-ios:
+    name: Build Customer iOS
+    runs-on: macos-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+      
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.0'
+          channel: 'stable'
+      
+      - name: Install dependencies
+        working-directory: ./customer
+        run: |
+          flutter pub get
+          cd ios
+          pod install
+      
+      - name: Build iOS
+        working-directory: ./customer
+        run: |
+          flutter build ios --release --no-codesign
+      
+      - name: Create IPA
+        working-directory: ./customer
+        run: |
+          mkdir -p build/ios/iphoneos/Payload
+          cp -r build/ios/iphoneos/Runner.app build/ios/iphoneos/Payload/
+          cd build/ios/iphoneos
+          zip -r Customer.ipa Payload
+      
+      - name: Upload IPA
+        uses: actions/upload-artifact@v3
+        with:
+          name: Customer-iOS
+          path: customer/build/ios/iphoneos/Customer.ipa
+
+  build-driver-ios:
+    name: Build Driver iOS
+    runs-on: macos-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+      
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.0'
+          channel: 'stable'
+      
+      - name: Install dependencies
+        working-directory: ./driver
+        run: |
+          flutter pub get
+          cd ios
+          pod install
+      
+      - name: Build iOS
+        working-directory: ./driver
+        run: |
+          flutter build ios --release --no-codesign
+      
+      - name: Create IPA
+        working-directory: ./driver
+        run: |
+          mkdir -p build/ios/iphoneos/Payload
+          cp -r build/ios/iphoneos/Runner.app build/ios/iphoneos/Payload/
+          cd build/ios/iphoneos
+          zip -r Driver.ipa Payload
+      
+      - name: Upload IPA
+        uses: actions/upload-artifact@v3
+        with:
+          name: Driver-iOS
+          path: driver/build/ios/iphoneos/Driver.ipa
+
+  build-restaurant-ios:
+    name: Build Restaurant iOS
+    runs-on: macos-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+      
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v3
+        with:
+          flutter-version: '3.24.0'
+          channel: 'stable'
+      
+      - name: Install dependencies
+        working-directory: ./restaurant
+        run: |
+          flutter pub get
+          cd ios
+          pod install
+      
+      - name: Build iOS
+        working-directory: ./restaurant
+        run: |
+          flutter build ios --release --no-codesign
+      
+      - name: Create IPA
+        working-directory: ./restaurant
+        run: |
+          mkdir -p build/ios/iphoneos/Payload
+          cp -r build/ios/iphoneos/Runner.app build/ios/iphoneos/Payload/
+          cd build/ios/iphoneos
+          zip -r Restaurant.ipa Payload
+      
+      - name: Upload IPA
+        uses: actions/upload-artifact@v3
+        with:
+          name: Restaurant-iOS
+          path: restaurant/build/ios/iphoneos/Restaurant.ipa
