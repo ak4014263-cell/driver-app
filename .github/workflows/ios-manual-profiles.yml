@@ -6,11 +6,11 @@ on:
       upload_testflight:
         description: 'Upload IPA to TestFlight'
         required: false
-        default: 'false'
+        default: 'true'
         type: choice
         options:
-          - 'false'
           - 'true'
+          - 'false'
 
 jobs:
   build-ios:
@@ -172,13 +172,17 @@ jobs:
           retention-days: 30
       
       - name: Upload to TestFlight (Optional)
-        if: github.event.inputs.upload_testflight == 'true'
+        if: (github.event.inputs.upload_testflight || 'true') != 'false'
         working-directory: ios/build/ipa
         env:
           API_KEY_ID: "9483XN6XQA"
           ISSUER_ID: ${{ secrets.APP_STORE_ISSUER_ID }}
           API_KEY: ${{ secrets.APP_STORE_API_KEY }}
         run: |
+          if [ -z "$API_KEY" ] || [ -z "$ISSUER_ID" ]; then
+            echo "⚠️ APP_STORE_API_KEY or APP_STORE_ISSUER_ID not set — skipping TestFlight upload (IPA artifact is attached above)."
+            exit 0
+          fi
           mkdir -p ~/.appstoreconnect/private_keys
           if printf '%s' "$API_KEY" | grep -q "BEGIN PRIVATE KEY"; then
             printf '%s\n' "$API_KEY" > ~/.appstoreconnect/private_keys/AuthKey_$API_KEY_ID.p8
@@ -186,10 +190,10 @@ jobs:
             echo "$API_KEY" | tr -d '\r\n ' | base64 --decode > ~/.appstoreconnect/private_keys/AuthKey_$API_KEY_ID.p8
           fi
           
-          # Upload using altool
+          IPA_FILE=$(ls -1 *.ipa | head -n 1)
           xcrun altool --upload-app \
             --type ios \
-            --file *.ipa \
+            --file "$IPA_FILE" \
             --apiKey $API_KEY_ID \
             --apiIssuer $ISSUER_ID
           
