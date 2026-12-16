@@ -1,0 +1,122 @@
+name: iOS Build - Simple (Team ID Only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    name: Build iOS Driver App
+    runs-on: macos-latest
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+      
+      - name: Flutter doctor
+        run: flutter doctor -v
+      
+      - name: Install dependencies
+        run: flutter pub get
+      
+      - name: Setup Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: 'latest-stable'
+      
+      - name: Build iOS without code signing
+        run: |
+          flutter build ios --release --no-codesign
+          echo "✅ Flutter build complete (unsigned)"
+      
+      - name: Create Archive with Xcode
+        working-directory: ios
+        env:
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          echo "Building with Team ID: $TEAM_ID"
+          
+          # Build archive with automatic signing
+          xcodebuild \
+            -workspace Runner.xcworkspace \
+            -scheme Runner \
+            -sdk iphoneos \
+            -configuration Release \
+            -archivePath $PWD/build/Runner.xcarchive \
+            -allowProvisioningUpdates \
+            DEVELOPMENT_TEAM=$TEAM_ID \
+            CODE_SIGN_STYLE=Automatic \
+            archive
+          
+          echo "✅ Archive created"
+      
+      - name: Export IPA
+        working-directory: ios
+        env:
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          # Create export options plist
+          cat > ExportOptions.plist << EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>method</key>
+              <string>app-store</string>
+              <key>teamID</key>
+              <string>$TEAM_ID</string>
+              <key>uploadBitcode</key>
+              <false/>
+              <key>compileBitcode</key>
+              <false/>
+              <key>uploadSymbols</key>
+              <true/>
+              <key>signingStyle</key>
+              <string>automatic</string>
+          </dict>
+          </plist>
+          EOF
+          
+          # Export IPA
+          xcodebuild \
+            -exportArchive \
+            -archivePath $PWD/build/Runner.xcarchive \
+            -exportOptionsPlist ExportOptions.plist \
+            -exportPath $PWD/build/ipa \
+            -allowProvisioningUpdates
+          
+          echo "✅ IPA exported"
+          ls -lh build/ipa/
+      
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: tangzo-driver-ios-v1.0.8-build34
+          path: ios/build/ipa/*.ipa
+          retention-days: 30
+      
+      - name: Upload to TestFlight (Optional)
+        if: github.event.inputs.upload_testflight == 'true'
+        working-directory: ios/build/ipa
+        env:
+          API_KEY_ID: "9483XN6XQA"
+          ISSUER_ID: ${{ secrets.APP_STORE_ISSUER_ID }}
+          API_KEY: ${{ secrets.APP_STORE_API_KEY }}
+        run: |
+          # Decode and save API key
+          echo "$API_KEY" | base64 --decode > AuthKey_$API_KEY_ID.p8
+          
+          # Upload using altool
+          xcrun altool --upload-app \
+            --type ios \
+            --file *.ipa \
+            --apiKey $API_KEY_ID \
+            --apiIssuer $ISSUER_ID
+          
+          echo "✅ Uploaded to TestFlight"
+
