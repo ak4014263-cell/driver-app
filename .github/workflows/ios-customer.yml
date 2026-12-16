@@ -96,7 +96,7 @@ jobs:
           echo "✅ IPA exported"
       
       - name: Upload IPA Artifact
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
           name: tangzo-customer-ios
           path: customer/ios/build/ipa/*.ipa
