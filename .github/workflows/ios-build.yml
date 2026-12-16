@@ -1,118 +1,95 @@
-name: Build iOS (Driver)
+name: iOS Build - Driver App
 
 on:
+  workflow_dispatch:  # Manual trigger
   push:
-    branches: [main]
-  workflow_dispatch:
+    branches:
+      - main
+      - master
 
 jobs:
   build-ios:
+    name: Build iOS Driver App
     runs-on: macos-latest
+    
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
+      
+      - name: Setup Java
+        uses: actions/setup-java@v3
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+      
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: "3.41.8"
-          channel: "stable"
+          flutter-version: '3.24.0'
+          channel: 'stable'
           cache: true
-
-      - name: Ensure .env exists
-        env:
-          ENV_FILE: ${{ secrets.ENV_FILE }}
-        run: |
-          if [ -n "$ENV_FILE" ]; then
-            printf '%s\n' "$ENV_FILE" > .env
-          elif [ ! -f .env ] && [ -f .env.example ]; then
-            cp .env.example .env
-          fi
-
-      - name: Install Flutter & CocoaPods dependencies
-        run: |
-          flutter pub get
-          cd ios
-          pod install --repo-update
-
-      - name: Build iOS (Signed IPA via ASC API key + .p12, otherwise unsigned IPA)
-        env:
-          APPLE_CERT_BASE64: ${{ secrets.APPLE_CERT_BASE64 }}
-          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
-        run: |
-          if [ -n "$APPLE_CERT_BASE64" ] && [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -n "$ASC_PRIVATE_KEY_BASE64" ]; then
-            KEYCHAIN_PATH=$RUNNER_TEMP/app-signing.keychain-db
-            KEYCHAIN_PASSWORD=$(openssl rand -base64 24)
-            security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-            security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-
-            echo "$APPLE_CERT_BASE64" | base64 --decode > $RUNNER_TEMP/cert.p12
-            security import $RUNNER_TEMP/cert.p12 -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-            security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain
-            security default-keychain -s "$KEYCHAIN_PATH"
-
-            mkdir -p ~/.appstoreconnect/private_keys
-            echo "$ASC_PRIVATE_KEY_BASE64" | base64 --decode > ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
-            P8_PATH=~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
-
-            cat <<'EOF' > ios/ExportOptions.plist
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>method</key>
-            <string>app-store-connect</string>
-            <key>teamID</key>
-            <string>K55XDABC24</string>
-            <key>signingStyle</key>
-            <string>automatic</string>
-          </dict>
-          </plist>
-          EOF
-
-            flutter build ios --release --no-codesign --obfuscate --split-debug-info=build/ios/symbols
-            xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Release -sdk iphoneos \
-              -archivePath build/ios/archive/Runner.xcarchive archive \
-              CODE_SIGNING_ALLOWED=NO \
-              CODE_SIGNING_REQUIRED=NO \
-              CODE_SIGN_IDENTITY=""
-            xcodebuild -exportArchive \
-              -archivePath build/ios/archive/Runner.xcarchive \
-              -exportOptionsPlist ios/ExportOptions.plist \
-              -exportPath build/ios/ipa \
-              -allowProvisioningUpdates \
-              -authenticationKeyPath "$P8_PATH" \
-              -authenticationKeyID "$ASC_KEY_ID" \
-              -authenticationKeyIssuerID "$ASC_ISSUER_ID"
-          else
-            flutter build ios --release --no-codesign --obfuscate --split-debug-info=build/ios/symbols
-            mkdir -p build/ios/ipa/Payload
-            cp -R build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
-            cd build/ios/ipa && zip -qr tangzo-driver-unsigned.ipa Payload
-          fi
-
-      - name: Upload iOS Artifact
-        uses: actions/upload-artifact@v4
+      
+      - name: Flutter doctor
+        run: flutter doctor -v
+      
+      - name: Install dependencies
+        run: flutter pub get
+      
+      - name: Setup Xcode
+        uses: maxim-lobanov/setup-xcode@v1
         with:
-          name: tangzo-driver-ios
-          path: build/ios/ipa/*.ipa
-
-      - name: Upload to TestFlight / App Store Connect (if ASC API key secrets are set)
+          xcode-version: 'latest-stable'
+      
+      - name: Import Code-Signing Certificates
+        uses: Apple-Actions/import-codesign-certs@v2
+        with:
+          p12-file-base64: ${{ secrets.IOS_DISTRIBUTION_CERT_P12 }}
+          p12-password: ${{ secrets.IOS_DISTRIBUTION_CERT_PASSWORD }}
+      
+      - name: Download Provisioning Profile
         env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
+          PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE }}
         run: |
-          if [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -n "$ASC_PRIVATE_KEY_BASE64" ]; then
-            mkdir -p ~/.appstoreconnect/private_keys
-            echo "$ASC_PRIVATE_KEY_BASE64" | base64 --decode > ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
-            IPA_FILE=$(ls build/ios/ipa/*.ipa | head -n 1)
-            xcrun altool --upload-app --type ios -f "$IPA_FILE" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
-          else
-            echo "Skipping TestFlight upload (ASC_KEY_ID / ASC_ISSUER_ID / ASC_PRIVATE_KEY_BASE64 not set)."
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          echo "$PROVISIONING_PROFILE_BASE64" | base64 --decode > ~/Library/MobileDevice/Provisioning\ Profiles/driver.mobileprovision
+      
+      - name: Build iOS App
+        run: flutter build ios --release --no-codesign
+      
+      - name: Build IPA with Xcode
+        working-directory: ./ios
+        run: |
+          xcodebuild -workspace Runner.xcworkspace \
+                     -scheme Runner \
+                     -sdk iphoneos \
+                     -configuration Release \
+                     -archivePath $PWD/build/Runner.xcarchive \
+                     clean archive
+          
+          xcodebuild -exportArchive \
+                     -archivePath $PWD/build/Runner.xcarchive \
+                     -exportOptionsPlist ${{ github.workspace }}/.github/workflows/ExportOptions.plist \
+                     -exportPath $PWD/build/ipa \
+                     -allowProvisioningUpdates
+      
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v3
+        with:
+          name: tangzo-driver-ios-v1.0.8-build34
+          path: ios/build/ipa/*.ipa
+          retention-days: 30
+      
+      - name: Upload to TestFlight (Optional)
+        if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'
+        env:
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+        run: |
+          if [ -n "$APP_STORE_CONNECT_API_KEY_ID" ]; then
+            xcrun altool --upload-app \
+                         --type ios \
+                         --file ios/build/ipa/Runner.ipa \
+                         --apiKey $APP_STORE_CONNECT_API_KEY_ID \
+                         --apiIssuer $APP_STORE_CONNECT_API_ISSUER_ID
           fi
