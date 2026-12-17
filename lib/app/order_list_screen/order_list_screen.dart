@@ -170,7 +170,7 @@ class OrderListScreen extends StatelessWidget {
                                                     ),
                                                   ),
                                                   TranslatedText(
-                                                    Constant.timestampToDateTime(orderModel.createdAt!),
+                                                    orderModel.createdAt != null ? Constant.timestampToDateTime(orderModel.createdAt!) : '',
                                                     textAlign: TextAlign.start,
                                                     style: TextStyle(
                                                       fontFamily: AppThemeData.semiBold,
@@ -240,7 +240,7 @@ class OrderListScreen extends StatelessWidget {
                                                               crossAxisAlignment: CrossAxisAlignment.start,
                                                               children: [
                                                                 TranslatedText(
-                                                                  "${orderModel.vendor!.title}",
+                                                                  orderModel.vendor?.title ?? '',
                                                                   textAlign: TextAlign.start,
                                                                   style: TextStyle(
                                                                     fontFamily: AppThemeData.semiBold,
@@ -249,7 +249,7 @@ class OrderListScreen extends StatelessWidget {
                                                                   ),
                                                                 ),
                                                                 TranslatedText(
-                                                                  "${orderModel.vendor!.location}",
+                                                                  orderModel.vendor?.location ?? '',
                                                                   textAlign: TextAlign.start,
                                                                   style: TextStyle(
                                                                     fontFamily: AppThemeData.medium,
@@ -263,7 +263,7 @@ class OrderListScreen extends StatelessWidget {
                                                               crossAxisAlignment: CrossAxisAlignment.start,
                                                               children: [
                                                                 TranslatedText(
-                                                                  "${'Deliver to :'.tr} ${orderModel.author?.fullName()}",
+                                                                  "${'Deliver to :'.tr} ${orderModel.author?.fullName() ?? ''}",
                                                                   textAlign: TextAlign.start,
                                                                   style: TextStyle(
                                                                     fontFamily: AppThemeData.semiBold,
@@ -272,7 +272,7 @@ class OrderListScreen extends StatelessWidget {
                                                                   ),
                                                                 ),
                                                                 TranslatedText(
-                                                                  orderModel.address!.getFullAddress(),
+                                                                  orderModel.address?.getFullAddress() ?? '',
                                                                   textAlign: TextAlign.start,
                                                                   style: TextStyle(
                                                                     fontFamily: AppThemeData.medium,
@@ -327,7 +327,7 @@ class OrderListScreen extends StatelessWidget {
                                               const SizedBox(
                                                 height: 5,
                                               ),
-                                              ((orderModel.tipAmount == null || orderModel.tipAmount!.isEmpty || double.parse(orderModel.tipAmount.toString()) <= 0) ||
+                                              ((orderModel.tipAmount == null || orderModel.tipAmount!.isEmpty || (double.tryParse(orderModel.tipAmount.toString()) ?? 0.0) <= 0) ||
                                                       orderModel.isFreeDelivery == true)
                                                   ? const SizedBox()
                                                   : Row(

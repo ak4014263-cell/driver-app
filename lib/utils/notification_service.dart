@@ -166,6 +166,16 @@ class NotificationService {
     }
   }
 
+  void _openDashboardAt(int index) {
+    ShowToastDialog.closeLoader();
+    if (Get.isRegistered<DashBoardController>()) {
+      Get.find<DashBoardController>().drawerIndex.value = index;
+      Get.until((route) => route.isFirst);
+    } else {
+      Get.offAll(() => DashBoardScreen(initialDrawerIndex: index));
+    }
+  }
+
   Future<void> handleMessageClick({
     required String type,
     String? senderId,
@@ -174,27 +184,23 @@ class NotificationService {
   }) async {
     final String uid = FireStoreUtils.getCurrentUid();
     if (type == 'admin_chat' && uid.isNotEmpty) {
-      DashBoardController controller = Get.put(DashBoardController());
-      controller.drawerIndex.value = 7;
-      Get.offAll(DashBoardScreen());
+      _openDashboardAt(7);
     } else if (type == 'orderChat') {
       ShowToastDialog.showLoader("Please wait");
       log("Customer Notification :: $senderId :: ${FireStoreUtils.getCurrentUid()}");
       UserModel? customer = await FireStoreUtils.getUserProfile(senderId.toString());
       UserModel? driver = await FireStoreUtils.getUserProfile(FireStoreUtils.getCurrentUid());
       ShowToastDialog.closeLoader();
-      DashBoardController dashBoardScreen = Get.put(DashBoardController());
-      dashBoardScreen.drawerIndex.value = 5;
-      Get.offAll(DashBoardScreen());
+      _openDashboardAt(5);
       Get.to(const ChatScreen(), arguments: {
-        "senderName": driver!.fullName(),
-        "senderId": driver.id,
-        "senderProfileUrl": driver.profilePictureURL ?? "",
-        "receivedName": customer!.fullName(),
-        "receivedId": customer.id,
-        "receivedProfileUrl": customer.profilePictureURL ?? "",
+        "senderName": driver?.fullName() ?? "",
+        "senderId": driver?.id ?? uid,
+        "senderProfileUrl": driver?.profilePictureURL ?? "",
+        "receivedName": customer?.fullName() ?? "",
+        "receivedId": customer?.id ?? senderId ?? "",
+        "receivedProfileUrl": customer?.profilePictureURL ?? "",
         "orderId": orderId,
-        "token": customer.fcmToken,
+        "token": customer?.fcmToken,
         "chatType": Constant.userRoleDriver,
       });
     } else if (uid.isNotEmpty &&
@@ -205,9 +211,7 @@ class NotificationService {
             type == 'order_cancelled' ||
             type == 'new_delivery_order' ||
             type == 'order_status_updated')) {
-      DashBoardController controller = Get.put(DashBoardController());
-      controller.drawerIndex.value = 0;
-      Get.offAll(DashBoardScreen());
+      _openDashboardAt(0);
       // Load the order that this notification is about, so it is on screen when the app opens.
       if (Get.isRegistered<HomeController>()) {
         Get.find<HomeController>().getDriver();

@@ -33,13 +33,19 @@ import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 class DashBoardScreen extends StatelessWidget {
-  const DashBoardScreen({super.key});
+  final int? initialDrawerIndex;
+  const DashBoardScreen({super.key, this.initialDrawerIndex});
 
   @override
   Widget build(BuildContext context) {
     final themeChange = Provider.of<DarkThemeProvider>(context);
-    return GetX(
+    return GetX<DashBoardController>(
       init: DashBoardController(),
+      initState: (_) {
+        if (initialDrawerIndex != null && Get.isRegistered<DashBoardController>()) {
+          Get.find<DashBoardController>().drawerIndex.value = initialDrawerIndex!;
+        }
+      },
       builder: (controller) {
         return Scaffold(
             drawerEnableOpenDragGesture: false,
@@ -58,7 +64,7 @@ class DashBoardScreen extends StatelessWidget {
                     ),
                   ),
                   TranslatedText(
-                    Constant.userModel!.fullName(),
+                    (Constant.userModel ?? controller.userModel.value).fullName(),
                     style: TextStyle(
                       color: themeChange.getThem() ? AppThemeData.grey50 : AppThemeData.grey900,
                       fontSize: 14,
@@ -158,12 +164,19 @@ class DashBoardScreen extends StatelessWidget {
 class DrawerView extends StatelessWidget {
   const DrawerView({super.key});
 
+  void _closeAndSelect(BuildContext context, DashBoardController controller, int index) {
+    ShowToastDialog.closeLoader();
+    Navigator.of(context).pop();
+    controller.drawerIndex.value = index;
+  }
+
   @override
   Widget build(BuildContext context) {
     final themeChange = Provider.of<DarkThemeProvider>(context);
-    return GetX(
-        init: DashBoardController(),
-        builder: (controller) {
+    final DashBoardController controller = Get.isRegistered<DashBoardController>()
+        ? Get.find<DashBoardController>()
+        : Get.put(DashBoardController());
+    return Obx(() {
           return Drawer(
             backgroundColor: themeChange.getThem() ? AppThemeData.grey900 : AppThemeData.grey50,
             child: Padding(
@@ -188,7 +201,7 @@ class DrawerView extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             TranslatedText(
-                              Constant.userModel!.fullName(),
+                              (Constant.userModel ?? controller.userModel.value).fullName(),
                               style: TextStyle(
                                 color: themeChange.getThem() ? AppThemeData.grey50 : AppThemeData.grey900,
                                 fontSize: 18,
@@ -196,7 +209,7 @@ class DrawerView extends StatelessWidget {
                               ),
                             ),
                             TranslatedText(
-                              '${Constant.userModel!.email}',
+                              (Constant.userModel ?? controller.userModel.value).email ?? '',
                               style: TextStyle(
                                 color: themeChange.getThem() ? AppThemeData.grey50 : AppThemeData.grey900,
                                 fontSize: 14,
@@ -276,8 +289,7 @@ class DrawerView extends StatelessWidget {
                       ),
                     ),
                     onTap: () {
-                      Get.back();
-                      controller.drawerIndex.value = 0;
+                      _closeAndSelect(context, controller, 0);
                     },
                   ),
                   ListTile(
@@ -297,8 +309,7 @@ class DrawerView extends StatelessWidget {
                       ),
                     ),
                     onTap: () {
-                      Get.back();
-                      controller.drawerIndex.value = 1;
+                      _closeAndSelect(context, controller, 1);
                     },
                   ),
                   Visibility(
@@ -320,8 +331,7 @@ class DrawerView extends StatelessWidget {
                         ),
                       ),
                       onTap: () {
-                        Get.back();
-                        controller.drawerIndex.value = 2;
+                        _closeAndSelect(context, controller, 2);
                       },
                     ),
                   ),
@@ -343,8 +353,7 @@ class DrawerView extends StatelessWidget {
                         ),
                       ),
                       onTap: () {
-                        Get.back();
-                        controller.drawerIndex.value = 3;
+                        _closeAndSelect(context, controller, 3);
                       },
                     ),
                   ),
@@ -366,8 +375,7 @@ class DrawerView extends StatelessWidget {
                         ),
                       ),
                       onTap: () {
-                        Get.back();
-                        controller.drawerIndex.value = 4;
+                        _closeAndSelect(context, controller, 4);
                       },
                     ),
                   ),
@@ -387,11 +395,10 @@ class DrawerView extends StatelessWidget {
                       ),
                     ),
                     onTap: () {
-                      Get.back();
                       if ((Constant.userModel?.vendorID?.isEmpty == true || Constant.userModel?.vendorID == null) && Constant.userModel?.isAutoVerify == false) {
-                        controller.drawerIndex.value = 5;
+                        _closeAndSelect(context, controller, 5);
                       } else {
-                        controller.drawerIndex.value = 4;
+                        _closeAndSelect(context, controller, 4);
                       }
                     },
                   ),
@@ -425,11 +432,10 @@ class DrawerView extends StatelessWidget {
                       ),
                     ),
                     onTap: () {
-                      Get.back();
                       if ((Constant.userModel?.vendorID?.isEmpty == true || Constant.userModel?.vendorID == null) && Constant.userModel?.isAutoVerify == false) {
-                        controller.drawerIndex.value = 6;
+                        _closeAndSelect(context, controller, 6);
                       } else {
-                        controller.drawerIndex.value = 5;
+                        _closeAndSelect(context, controller, 5);
                       }
                     },
                   ),
@@ -498,7 +504,7 @@ class DrawerView extends StatelessWidget {
                       ),
                     ),
                     onTap: () {
-                      Get.back();
+                      Navigator.of(context).pop();
                       Share.share(
                           '${'Check out Tangzo, your ultimate food delivery application!'.tr} \n\n${'Google Play:'.tr} ${Constant.googlePlayLink} \n\n${'App Store:'.tr} ${Constant.appStoreLink}',
                           subject: 'Look what I made!');
@@ -520,7 +526,7 @@ class DrawerView extends StatelessWidget {
                       ),
                     ),
                     onTap: () {
-                      Get.back();
+                      Navigator.of(context).pop();
                       final InAppReview inAppReview = InAppReview.instance;
                       inAppReview.requestReview();
                     },
@@ -558,11 +564,9 @@ class DrawerView extends StatelessWidget {
                     ),
                     onTap: () {
                       if ((Constant.userModel?.vendorID?.isEmpty == true || Constant.userModel?.vendorID == null) && Constant.userModel?.isAutoVerify == false) {
-                        Get.back();
-                        controller.drawerIndex.value = 7;
+                        _closeAndSelect(context, controller, 7);
                       } else {
-                        Get.back();
-                        controller.drawerIndex.value = 6;
+                        _closeAndSelect(context, controller, 6);
                       }
                     },
                   ),
@@ -584,11 +588,9 @@ class DrawerView extends StatelessWidget {
                     ),
                     onTap: () {
                       if ((Constant.userModel?.vendorID?.isEmpty == true || Constant.userModel?.vendorID == null) && Constant.userModel?.isAutoVerify == false) {
-                        Get.back();
-                        controller.drawerIndex.value = 8;
+                        _closeAndSelect(context, controller, 8);
                       } else {
-                        Get.back();
-                        controller.drawerIndex.value = 7;
+                        _closeAndSelect(context, controller, 7);
                       }
                     },
                   ),
@@ -610,11 +612,9 @@ class DrawerView extends StatelessWidget {
                     ),
                     onTap: () {
                       if ((Constant.userModel?.vendorID?.isEmpty == true || Constant.userModel?.vendorID == null) && Constant.userModel?.isAutoVerify == false) {
-                        Get.back();
-                        controller.drawerIndex.value = 9;
+                        _closeAndSelect(context, controller, 9);
                       } else {
-                        Get.back();
-                        controller.drawerIndex.value = 8;
+                        _closeAndSelect(context, controller, 8);
                       }
                     },
                   ),
@@ -636,11 +636,9 @@ class DrawerView extends StatelessWidget {
                       ),
                       onTap: () {
                         if ((Constant.userModel?.vendorID?.isEmpty == true || Constant.userModel?.vendorID == null) && Constant.userModel?.isAutoVerify == false) {
-                          Get.back();
-                          controller.drawerIndex.value = 10;
+                          _closeAndSelect(context, controller, 10);
                         } else {
-                          Get.back();
-                          controller.drawerIndex.value = 9;
+                          _closeAndSelect(context, controller, 9);
                         }
                       },
                     ),
@@ -668,7 +666,7 @@ class DrawerView extends StatelessWidget {
                       ),
                     ),
                     onTap: () {
-                      Get.back();
+                      Navigator.of(context).pop();
                       showDialog(
                           context: context,
                           builder: (BuildContext context) {

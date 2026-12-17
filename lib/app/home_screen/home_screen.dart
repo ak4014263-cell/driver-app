@@ -238,7 +238,7 @@ class HomeScreen extends StatelessWidget {
   }
 
   Padding showDriverBottomSheet(themeChange, HomeController controller) {
-    double distanceInMeters = Geolocator.distanceBetween(controller.currentOrder.value.vendor!.latitude ?? 0.0, controller.currentOrder.value.vendor!.longitude ?? 0.0,
+    double distanceInMeters = Geolocator.distanceBetween(controller.currentOrder.value.vendor?.latitude ?? 0.0, controller.currentOrder.value.vendor?.longitude ?? 0.0,
         controller.currentOrder.value.address?.location?.latitude ?? 0.0, controller.currentOrder.value.address?.location?.longitude ?? 0.0);
     double kilometer = distanceInMeters / 1000;
     return Padding(
@@ -313,7 +313,7 @@ class HomeScreen extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 TranslatedText(
-                                  "${controller.currentOrder.value.vendor!.title}",
+                                  controller.currentOrder.value.vendor?.title ?? '',
                                   textAlign: TextAlign.start,
                                   style: TextStyle(
                                     fontFamily: AppThemeData.semiBold,
@@ -322,7 +322,7 @@ class HomeScreen extends StatelessWidget {
                                   ),
                                 ),
                                 TranslatedText(
-                                  "${controller.currentOrder.value.vendor!.location}",
+                                  controller.currentOrder.value.vendor?.location ?? '',
                                   textAlign: TextAlign.start,
                                   style: TextStyle(
                                     fontFamily: AppThemeData.medium,
@@ -336,7 +336,7 @@ class HomeScreen extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 TranslatedText(
-                                  "${'Deliver to :'.tr} ${controller.currentOrder.value.author?.fullName()}",
+                                  "${'Deliver to :'.tr} ${controller.currentOrder.value.author?.fullName() ?? ''}",
                                   textAlign: TextAlign.start,
                                   style: TextStyle(
                                     fontFamily: AppThemeData.semiBold,
@@ -345,7 +345,7 @@ class HomeScreen extends StatelessWidget {
                                   ),
                                 ),
                                 TranslatedText(
-                                  controller.currentOrder.value.address!.getFullAddress(),
+                                  controller.currentOrder.value.address?.getFullAddress() ?? '',
                                   textAlign: TextAlign.start,
                                   style: TextStyle(
                                     fontFamily: AppThemeData.medium,
@@ -996,7 +996,7 @@ class HomeScreen extends StatelessWidget {
                       ),
                     ),
                     TranslatedText(
-                      controller.currentOrder.value.paymentMethod!.toLowerCase() == "cod" ? "Cash on delivery" : "Online",
+                      (controller.currentOrder.value.paymentMethod ?? '').toLowerCase() == "cod" ? "Cash on delivery" : "Online",
                       textAlign: TextAlign.start,
                       style: TextStyle(
                         fontFamily: AppThemeData.semiBold,
@@ -1009,7 +1009,7 @@ class HomeScreen extends StatelessWidget {
                 const SizedBox(
                   height: 5,
                 ),
-                controller.currentOrder.value.paymentMethod!.toLowerCase() == "cod"
+                (controller.currentOrder.value.paymentMethod ?? '').toLowerCase() == "cod"
                     ? Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -1152,7 +1152,7 @@ class HomeScreen extends StatelessWidget {
               } else {
                 Get.to(const DeliverOrderScreen(), arguments: {"orderModel": controller.currentOrder.value})!.then(
                   (value) async {
-                    if (value.id != null) {
+                    if (value != null && value.id != null) {
                       controller.driverModel.value = value;
                       await AudioPlayerService.playSound(false);
                       controller.currentOrder.value = OrderModel();
