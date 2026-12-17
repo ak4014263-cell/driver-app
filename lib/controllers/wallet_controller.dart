@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:driver/utils/timestamp.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
+import 'package:driver/controllers/dash_board_controller.dart';
 import 'package:driver/controllers/cashfree_service_controller.dart';
 import 'package:driver/controllers/instamojo_service_controller.dart';
 import 'package:driver/controllers/mtnmomo_controller.dart';
@@ -238,7 +239,15 @@ class WalletController extends GetxController {
     await FireStoreUtils.getUserProfile(FireStoreUtils.getCurrentUid()).then(
       (value) {
         if (value != null) {
+          if (FireStoreUtils.lastWalletBalance != null) {
+            value.walletAmount = FireStoreUtils.lastWalletBalance;
+          }
           userModel.value = value;
+          Constant.userModel = value;
+          if (Get.isRegistered<DashBoardController>()) {
+            Get.find<DashBoardController>().userModel.value = value;
+            Get.find<DashBoardController>().userModel.refresh();
+          }
         }
       },
     );
@@ -290,28 +299,38 @@ class WalletController extends GetxController {
 
   Future<void> walletTopUp() async {
     ShowToastDialog.showLoader("Please wait");
-    WalletTransactionModel transactionModel = WalletTransactionModel(
-        id: Constant.getUuid(),
-        amount: double.parse(topUpAmountController.value.text),
-        date: Timestamp.now(),
-        paymentMethod: selectedPaymentMethod.value,
-        transactionUser: "user",
-        userId: FireStoreUtils.getCurrentUid(),
-        isTopup: true,
-        note: "Wallet Top-up",
-        paymentStatus: "success");
+    try {
+      final parsedAmount = double.tryParse(topUpAmountController.value.text) ?? 0.0;
+      WalletTransactionModel transactionModel = WalletTransactionModel(
+          id: Constant.getUuid(),
+          amount: parsedAmount,
+          date: Timestamp.now(),
+          paymentMethod: selectedPaymentMethod.value,
+          transactionUser: "driver",
+          userId: FireStoreUtils.getCurrentUid(),
+          isTopup: true,
+          note: "Wallet Top-up",
+          paymentStatus: "success");
 
-    final isTransactionAdded = await FireStoreUtils.setWalletTransaction(transactionModel);
-    if (isTransactionAdded == true) {
-      await FireStoreUtils.updateUserWallet(
-        amount: topUpAmountController.value.text,
-        userId: FireStoreUtils.getCurrentUid(),
-      );
-      await FireStoreUtils.sendTopUpMail(amount: topUpAmountController.value.text, paymentMethod: selectedPaymentMethod.value, tractionId: transactionModel.id ?? '');
-      await getWalletTransaction();
+      final isTransactionAdded = await FireStoreUtils.setWalletTransaction(transactionModel);
+      if (isTransactionAdded == true) {
+        await FireStoreUtils.updateUserWallet(
+          amount: topUpAmountController.value.text,
+          userId: FireStoreUtils.getCurrentUid(),
+        );
+        await FireStoreUtils.sendTopUpMail(amount: topUpAmountController.value.text, paymentMethod: selectedPaymentMethod.value, tractionId: transactionModel.id ?? '');
+        await getWalletTransaction();
+        ShowToastDialog.closeLoader();
+        Get.back();
+        ShowToastDialog.showToast("Amount Top-up successfully");
+      } else {
+        await getWalletTransaction();
+        ShowToastDialog.closeLoader();
+        ShowToastDialog.showToast("Please use Cashfree to complete wallet top-up.");
+      }
+    } catch (e) {
       ShowToastDialog.closeLoader();
-      Get.back();
-      ShowToastDialog.showToast("Amount Top-up successfully");
+      ShowToastDialog.showToast("Unable to update wallet: $e");
     }
   }
 
@@ -1053,16 +1072,32 @@ class WalletController extends GetxController {
   }
 
   Future<void> cashFreeMakePayment({required BuildContext context, required String amount, required String paymentDesc}) async {
+    final parsedAmount = double.tryParse(amount) ?? 0.0;
+    if (parsedAmount <= 0) {
+      ShowToastDialog.showToast("Invalid amount");
+      return;
+    }
     ShowToastDialog.showLoader("Please wait");
     final started = await CashfreeService().startCheckoutPayment(
-      cashfree: cashfreeModel.value,
-      userModel: userModel.value,
-      amount: double.parse(double.parse(amount).toStringAsFixed(2)),
-      paymentDesc: paymentDesc,
-      onSuccess: (orderId) {
-        ShowToastDialog.closeLoader();
-        ShowToastDialog.showToast("Payment Successful!!");
-        walletTopUp();
+      createPayload: {
+        "purpose": "wallet_topup",
+        "amount": double.parse(parsedAmount.toStringAsFixed(2)),
+      },
+      onVerifying: () {
+        ShowToastDialog.showLoader("Verifying payment...");
+      },
+      onSuccess: (orderId) async {
+        try {
+          await FireStoreUtils.sendTopUpMail(
+            amount: amount,
+            paymentMethod: "cashfree",
+            tractionId: orderId,
+          );
+          await getWalletTransaction();
+        } finally {
+          ShowToastDialog.closeLoader();
+        }
+        ShowToastDialog.showToast("Amount Top-up successfully");
         Get.back();
       },
       onError: (message) {
@@ -1070,7 +1105,7 @@ class WalletController extends GetxController {
         ShowToastDialog.showToast(message);
       },
     );
-    if (started) {
+    if (!started) {
       ShowToastDialog.closeLoader();
     }
   }

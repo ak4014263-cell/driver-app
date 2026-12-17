@@ -11,6 +11,7 @@ class WalletTransactionModel {
   String? id;
   String? transactionUser;
   String? note;
+  double? balanceAfter;
 
   WalletTransactionModel({
     this.userId,
@@ -23,18 +24,31 @@ class WalletTransactionModel {
     this.id,
     this.transactionUser,
     this.note,
+    this.balanceAfter,
   });
 
   WalletTransactionModel.fromJson(Map<String, dynamic> json) {
-    id = json['id'];
-    userId = json['user_id'] ?? json['userId'];
-    paymentMethod = json['payment_method'] ?? json['paymentMethod'];
-    amount = double.tryParse("${json['amount'] ?? 0.0}") ?? 0.0;
-    isTopup = json['isTopUp'] ?? json['isTopup'];
-    orderId = json['order_id'] ?? json['orderId'];
-    paymentStatus = json['payment_status'] ?? json['paymentStatus'];
+    id = json['id']?.toString();
+    userId = (json['user_id'] ?? json['userId'])?.toString();
+    paymentMethod = (json['payment_method'] ?? json['paymentMethod'])?.toString();
+    final rawAmount = double.tryParse("${json['amount'] ?? 0.0}") ?? 0.0;
+    amount = rawAmount.abs();
+    balanceAfter = double.tryParse("${json['balanceAfter'] ?? ''}");
+    final rawTopup = json['isTopUp'] ?? json['isTopup'];
+    if (rawAmount < 0) {
+      isTopup = false;
+    } else if (rawTopup is bool) {
+      isTopup = rawTopup;
+      if (isTopup == false && rawAmount > 0 && balanceAfter != null) {
+        isTopup = true;
+      }
+    } else {
+      isTopup = rawAmount > 0;
+    }
+    orderId = (json['order_id'] ?? json['orderId'])?.toString();
+    paymentStatus = (json['payment_status'] ?? json['paymentStatus'])?.toString();
     date = Timestamp.tryParse(json['date'] ?? json['createdAt']);
-    transactionUser = json['transactionUser'] ?? 'customer';
+    transactionUser = json['transactionUser'] ?? 'driver';
     note = json['note'] ?? 'Wallet Top-up';
   }
 

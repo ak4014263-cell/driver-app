@@ -1,13 +1,12 @@
 import 'dart:developer';
 
-import 'package:driver/utils/timestamp.dart';
 import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/send_notification.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
+import 'package:driver/controllers/dash_board_controller.dart';
+import 'package:driver/controllers/wallet_controller.dart';
 import 'package:driver/models/order_model.dart';
-import 'package:driver/models/wallet_transaction_model.dart';
 import 'package:driver/services/audio_player_service.dart';
-import 'package:driver/services/driver_cashback_service.dart';
 import 'package:driver/utils/fire_store_utils.dart';
 import 'package:get/get.dart';
 
@@ -53,81 +52,22 @@ class DeliverOrderController extends GetxController {
       }
       orderModel.value.status = Constant.orderCompleted;
 
-      // Finish wallet / side-effects BEFORE freeing the driver.
-      // Freeing early lets cloud functions assign the next order while
-      // EasyLoading is still up, which blocks Accept/Reject.
-      if (orderModel.value.isFreeDelivery == false) {
-        try {
-          await FireStoreUtils.updateWallateAmount(orderModel.value);
-        } catch (e, s) {
-          log('updateWallateAmount failed: $e\n$s');
-        }
-      }
-
-      if (orderModel.value.cashback?.cashbackValue != null && orderModel.value.cashback?.id != null) {
-        try {
-          final cashbackValue = double.tryParse("${orderModel.value.cashback?.cashbackValue ?? 0.0}") ?? 0.0;
-          final transactionModel = WalletTransactionModel(
-            id: Constant.getUuid(),
-            amount: cashbackValue,
-            date: Timestamp.now(),
-            paymentMethod: "Cashback Amount",
-            transactionUser: "user",
-            userId: orderModel.value.author?.id,
-            isTopup: true,
-            orderId: orderModel.value.id,
-            note: "Cashback Amount",
-            paymentStatus: "success",
-          );
-          final added = await FireStoreUtils.setWalletTransaction(transactionModel);
-          if (added == true && orderModel.value.author?.id != null) {
-            await FireStoreUtils.updateUserWallet(
-              amount: cashbackValue.toString(),
-              userId: orderModel.value.author!.id.toString(),
-            );
-          }
-        } catch (e, s) {
-          log('cashback credit failed: $e\n$s');
-        }
-      }
-
-      // Tangzo-driver cashback (separate from delivery-fee credit; allowed on free delivery).
-      // Attach here if accept missed it (stale settings flag / older build).
+      // Backend POST /orders/:id/deliver atomically settles driver earnings, COD deductions,
+      // and cashback. Refresh authoritative server wallet/profile for UI sync.
       try {
-        final driverId = orderModel.value.driverID ?? Constant.userModel?.id ?? '';
-        if ((orderModel.value.driverCashback?.cashbackValue ?? 0) <= 0 ||
-            orderModel.value.driverCashback?.id == null) {
-          orderModel.value = await DriverCashbackService.attachIfEligible(
-            order: orderModel.value,
-            driverId: driverId,
-          );
-        }
-
-        final driverCashbackValue =
-            double.tryParse("${orderModel.value.driverCashback?.cashbackValue ?? 0.0}") ?? 0.0;
-        if (driverCashbackValue > 0 && orderModel.value.driverCashback?.id != null) {
-          final txn = WalletTransactionModel(
-            id: Constant.getUuid(),
-            amount: driverCashbackValue,
-            date: Timestamp.now(),
-            paymentMethod: "Driver Cashback",
-            transactionUser: "driver",
-            userId: driverId,
-            isTopup: true,
-            orderId: orderModel.value.id,
-            note: "Driver Cashback",
-            paymentStatus: "success",
-          );
-          final added = await FireStoreUtils.setWalletTransaction(txn);
-          if (added == true && driverId.isNotEmpty) {
-            await FireStoreUtils.updateUserWallet(
-              amount: driverCashbackValue.toString(),
-              userId: driverId,
-            );
+        final freshUser = await FireStoreUtils.getUserProfile(FireStoreUtils.getCurrentUid());
+        if (freshUser != null) {
+          Constant.userModel = freshUser;
+          if (Get.isRegistered<DashBoardController>()) {
+            Get.find<DashBoardController>().userModel.value = freshUser;
+            Get.find<DashBoardController>().userModel.refresh();
           }
+        }
+        if (Get.isRegistered<WalletController>()) {
+          await Get.find<WalletController>().getWalletTransaction();
         }
       } catch (e, s) {
-        log('driver cashback credit failed: $e\n$s');
+        log('wallet refresh after deliver failed: $e\n$s');
       }
 
       try {

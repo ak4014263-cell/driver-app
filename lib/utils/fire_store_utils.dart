@@ -110,19 +110,14 @@ class FireStoreUtils {
   }
 
   static Future<bool?> updateUserWallet({required String amount, required String userId}) async {
-    bool isAdded = false;
-    await getUserProfile(userId).then((value) async {
-      if (value != null) {
-        UserModel userModel = value;
-        final currentWallet = double.tryParse(userModel.walletAmount?.toString() ?? '0.0') ?? 0.0;
-        final delta = double.tryParse(amount) ?? 0.0;
-        userModel.walletAmount = currentWallet + delta;
-        await FireStoreUtils.updateUser(userModel).then((value) {
-          isAdded = value;
-        });
-      }
-    });
-    return isAdded;
+    // Wallet balance is updated atomically by the backend (orders/payments/payouts).
+    // Refresh the authoritative profile instead of faking client-side math.
+    final fresh = await getUserProfile(userId);
+    if (fresh != null) {
+      Constant.userModel = fresh;
+      return true;
+    }
+    return false;
   }
 
   static Future<bool> updateUser(UserModel userModel) async {
@@ -131,7 +126,8 @@ class FireStoreUtils {
       final res = await api.patch(ApiConfig.userMe, userModel.toUpdateMeJson());
       if (api.isSuccess(res)) {
         if (userModel.role == Constant.userRoleDriver) {
-          Constant.userModel = userModel;
+          final parsed = res.body.isNotEmpty ? UserModel.fromJson(api.parseResponse(res)) : userModel;
+          Constant.userModel = parsed;
         }
         return true;
       }
@@ -389,6 +385,8 @@ class FireStoreUtils {
     return zoneList;
   }
 
+  static num? lastWalletBalance;
+
   static Future<List<WalletTransactionModel>?> getWalletTransaction() async {
     List<WalletTransactionModel> walletTransactionList = [];
     try {
@@ -396,6 +394,9 @@ class FireStoreUtils {
       final res = await api.get(ApiConfig.wallet);
       if (api.isSuccess(res)) {
         final decoded = jsonDecode(res.body);
+        if (decoded is Map && decoded['balance'] != null) {
+          lastWalletBalance = num.tryParse(decoded['balance'].toString());
+        }
         final List<dynamic> list = decoded is List
             ? decoded
             : (decoded is Map && decoded['items'] is List

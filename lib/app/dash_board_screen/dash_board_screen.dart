@@ -14,6 +14,7 @@ import 'package:driver/app/withdraw_method_setup_screens/withdraw_method_setup_s
 import 'package:driver/constant/constant.dart';
 import 'package:driver/constant/show_toast_dialog.dart';
 import 'package:driver/controllers/dash_board_controller.dart';
+import 'package:driver/controllers/wallet_controller.dart';
 import 'package:driver/services/audio_player_service.dart';
 import 'package:driver/services/auth_service_new.dart';
 import 'package:driver/themes/app_them_data.dart';
@@ -77,8 +78,9 @@ class DashBoardScreen extends StatelessWidget {
                 Visibility(
                   visible: Constant.userModel?.vendorID?.isEmpty == true,
                   child: InkWell(
-                      onTap: () {
-                        Get.to(const WalletScreen(isAppBarShow: true));
+                      onTap: () async {
+                        await Get.to(const WalletScreen(isAppBarShow: true));
+                        await controller.getUser();
                       },
                       child: SvgPicture.asset("assets/icons/ic_wallet_home.svg")),
                 ),
@@ -168,6 +170,12 @@ class DrawerView extends StatelessWidget {
     ShowToastDialog.closeLoader();
     Navigator.of(context).pop();
     controller.drawerIndex.value = index;
+    if (index == 2) {
+      controller.getUser();
+      if (Get.isRegistered<WalletController>()) {
+        Get.find<WalletController>().getWalletTransaction();
+      }
+    }
   }
 
   @override

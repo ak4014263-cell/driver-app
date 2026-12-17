@@ -123,8 +123,9 @@ class WalletScreen extends StatelessWidget {
                                           borderRadius: 200,
                                           color: AppThemeData.driverApp300,
                                           textColor: AppThemeData.grey50,
-                                          onPress: () {
-                                            Get.to(const PaymentListScreen());
+                                          onPress: () async {
+                                            await Get.to(const PaymentListScreen());
+                                            await controller.getWalletTransaction();
                                           },
                                         ),
                                       ),
@@ -257,68 +258,92 @@ class WalletScreen extends StatelessWidget {
                                           //     ],
                                           //   ),
                                           // ),
-                                          controller.walletTopTransactionList.isEmpty
-                                              ? Constant.showEmptyView(message: "Transaction history not found")
-                                              : Padding(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                                                  child: Container(
-                                                    decoration: ShapeDecoration(
-                                                      color: themeChange.getThem() ? AppThemeData.grey900 : AppThemeData.grey50,
-                                                      shape: RoundedRectangleBorder(
-                                                        borderRadius: BorderRadius.circular(12),
+                                          RefreshIndicator(
+                                            onRefresh: () => controller.getWalletTransaction(),
+                                            child: controller.walletTopTransactionList.isEmpty
+                                                ? ListView(
+                                                    physics: const AlwaysScrollableScrollPhysics(),
+                                                    children: [
+                                                      SizedBox(
+                                                        height: MediaQuery.of(context).size.height * 0.4,
+                                                        child: Constant.showEmptyView(message: "Transaction history not found"),
                                                       ),
-                                                    ),
-                                                    child: Padding(
-                                                      padding: const EdgeInsets.all(8.0),
-                                                      child: ListView.separated(
-                                                        padding: EdgeInsets.zero,
-                                                        shrinkWrap: true,
-                                                        itemCount: controller.walletTopTransactionList.length,
-                                                        itemBuilder: (context, index) {
-                                                          WalletTransactionModel walletTractionModel = controller.walletTopTransactionList[index];
-                                                          return transactionCard(controller, themeChange, walletTractionModel);
-                                                        },
-                                                        separatorBuilder: (BuildContext context, int index) {
-                                                          return Padding(
-                                                            padding: const EdgeInsets.symmetric(vertical: 5),
-                                                            child: MySeparator(color: themeChange.getThem() ? AppThemeData.grey700 : AppThemeData.grey200),
-                                                          );
-                                                        },
+                                                    ],
+                                                  )
+                                                : Padding(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                                                    child: Container(
+                                                      decoration: ShapeDecoration(
+                                                        color: themeChange.getThem() ? AppThemeData.grey900 : AppThemeData.grey50,
+                                                        shape: RoundedRectangleBorder(
+                                                          borderRadius: BorderRadius.circular(12),
+                                                        ),
                                                       ),
-                                                    ),
-                                                  ),
-                                                ),
-                                          controller.withdrawalList.isEmpty
-                                              ? Constant.showEmptyView(message: "Withdrawal history not found")
-                                              : Padding(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                                                  child: Container(
-                                                    decoration: ShapeDecoration(
-                                                      color: themeChange.getThem() ? AppThemeData.grey900 : AppThemeData.grey50,
-                                                      shape: RoundedRectangleBorder(
-                                                        borderRadius: BorderRadius.circular(12),
-                                                      ),
-                                                    ),
-                                                    child: Padding(
-                                                      padding: const EdgeInsets.all(8.0),
-                                                      child: ListView.separated(
-                                                        padding: EdgeInsets.zero,
-                                                        shrinkWrap: true,
-                                                        itemCount: controller.withdrawalList.length,
-                                                        itemBuilder: (context, index) {
-                                                          WithdrawalModel walletTractionModel = controller.withdrawalList[index];
-                                                          return transactionCardWithdrawal(controller, themeChange, walletTractionModel);
-                                                        },
-                                                        separatorBuilder: (BuildContext context, int index) {
-                                                          return Padding(
-                                                            padding: const EdgeInsets.symmetric(vertical: 5),
-                                                            child: MySeparator(color: themeChange.getThem() ? AppThemeData.grey700 : AppThemeData.grey200),
-                                                          );
-                                                        },
+                                                      child: Padding(
+                                                        padding: const EdgeInsets.all(8.0),
+                                                        child: ListView.separated(
+                                                          physics: const AlwaysScrollableScrollPhysics(),
+                                                          padding: EdgeInsets.zero,
+                                                          shrinkWrap: true,
+                                                          itemCount: controller.walletTopTransactionList.length,
+                                                          itemBuilder: (context, index) {
+                                                            WalletTransactionModel walletTractionModel = controller.walletTopTransactionList[index];
+                                                            return transactionCard(controller, themeChange, walletTractionModel);
+                                                          },
+                                                          separatorBuilder: (BuildContext context, int index) {
+                                                            return Padding(
+                                                              padding: const EdgeInsets.symmetric(vertical: 5),
+                                                              child: MySeparator(color: themeChange.getThem() ? AppThemeData.grey700 : AppThemeData.grey200),
+                                                            );
+                                                          },
+                                                        ),
                                                       ),
                                                     ),
                                                   ),
-                                                ),
+                                          ),
+                                          RefreshIndicator(
+                                            onRefresh: () => controller.getWalletTransaction(),
+                                            child: controller.withdrawalList.isEmpty
+                                                ? ListView(
+                                                    physics: const AlwaysScrollableScrollPhysics(),
+                                                    children: [
+                                                      SizedBox(
+                                                        height: MediaQuery.of(context).size.height * 0.4,
+                                                        child: Constant.showEmptyView(message: "Withdrawal history not found"),
+                                                      ),
+                                                    ],
+                                                  )
+                                                : Padding(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                                                    child: Container(
+                                                      decoration: ShapeDecoration(
+                                                        color: themeChange.getThem() ? AppThemeData.grey900 : AppThemeData.grey50,
+                                                        shape: RoundedRectangleBorder(
+                                                          borderRadius: BorderRadius.circular(12),
+                                                        ),
+                                                      ),
+                                                      child: Padding(
+                                                        padding: const EdgeInsets.all(8.0),
+                                                        child: ListView.separated(
+                                                          physics: const AlwaysScrollableScrollPhysics(),
+                                                          padding: EdgeInsets.zero,
+                                                          shrinkWrap: true,
+                                                          itemCount: controller.withdrawalList.length,
+                                                          itemBuilder: (context, index) {
+                                                            WithdrawalModel walletTractionModel = controller.withdrawalList[index];
+                                                            return transactionCardWithdrawal(controller, themeChange, walletTractionModel);
+                                                          },
+                                                          separatorBuilder: (BuildContext context, int index) {
+                                                            return Padding(
+                                                              padding: const EdgeInsets.symmetric(vertical: 5),
+                                                              child: MySeparator(color: themeChange.getThem() ? AppThemeData.grey700 : AppThemeData.grey200),
+                                                            );
+                                                          },
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                          ),
                                         ],
                                       ),
                                     )
