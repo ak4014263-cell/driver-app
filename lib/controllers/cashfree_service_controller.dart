@@ -12,10 +12,12 @@ import 'package:flutter_cashfree_pg_sdk/utils/cfexceptions.dart';
 
 class CashfreeService {
   final CFPaymentGatewayService _gateway = CFPaymentGatewayService();
+  String? lastErrorMessage;
 
   Future<Map<String, dynamic>?> createOrder({
     required Map<String, dynamic> createPayload,
   }) async {
+    lastErrorMessage = null;
     try {
       final response = await ApiService().post(ApiConfig.paymentCreate, createPayload);
       if (ApiService().isSuccess(response)) {
@@ -27,9 +29,11 @@ class CashfreeService {
         };
       }
       final msg = ApiService().getErrorMessage(response);
+      lastErrorMessage = msg;
       log("Cashfree backend createOrder error: $msg");
       return null;
     } catch (e) {
+      lastErrorMessage = "Unable to connect to payment server. Please try again.";
       log("Cashfree createOrder error: $e");
       return null;
     }
@@ -38,7 +42,7 @@ class CashfreeService {
   /// Confirms payment via backend /payments/cashfree/verify (returns true only when PAID).
   Future<bool> verifyOrderPaid({
     required String orderId,
-    int maxAttempts = 6,
+    int maxAttempts = 10,
   }) async {
     if (orderId.trim().isEmpty) return false;
     for (var attempt = 0; attempt < maxAttempts; attempt++) {
@@ -64,7 +68,7 @@ class CashfreeService {
       } catch (e) {
         log("Cashfree verifyOrderPaid error: $e");
       }
-      await Future<void>.delayed(const Duration(seconds: 1));
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
     }
     return false;
   }
@@ -82,7 +86,7 @@ class CashfreeService {
       if (order == null ||
           (order["order_id"]?.toString() ?? "").isEmpty ||
           (order["payment_session_id"]?.toString() ?? "").isEmpty) {
-        onError("Unable to create Cashfree order. Please try again.");
+        onError(lastErrorMessage?.isNotEmpty == true ? lastErrorMessage! : "Unable to create Cashfree order. Please try again.");
         return false;
       }
 
