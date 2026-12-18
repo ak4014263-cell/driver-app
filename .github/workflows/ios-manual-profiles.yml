@@ -11,11 +11,19 @@ on:
         options:
           - 'true'
           - 'false'
+      runner:
+        description: 'macOS runner image'
+        required: false
+        default: 'macos-15'
+        type: choice
+        options:
+          - 'macos-15'
+          - 'macos-latest'
 
 jobs:
   build-ios:
     name: Build iOS Driver App
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     
     steps:
       - name: Checkout repository
@@ -186,7 +194,7 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: tangzo-driver-ios-v1.0.9-build35
+          name: tangzo-driver-ios-v1.0.10-build36
           path: ios/build/ipa/*.ipa
           retention-days: 30
       
