@@ -150,6 +150,11 @@ class NotificationService {
         },
       );
       await _ensureOrderAlertChannel(flutterLocalNotificationsPlugin);
+      try {
+        await FirebaseMessaging.instance.subscribeToTopic("driver");
+      } catch (e) {
+        log('subscribeToTopic(driver) error: $e');
+      }
       setupInteractedMessage();
       // The alert shown while the app was closed belongs to the background engine: if the app was opened by
       // tapping it, open that order now.
