@@ -112,14 +112,14 @@ class EditProfileScreen extends StatelessWidget {
                       textInputType: TextInputType.emailAddress,
                       controller: controller.emailController.value,
                       hintText: 'Email',
-                      enable: false,
+                      enable: true,
                     ),
                     TextFieldWidget(
                       title: 'Phone Number',
-                      textInputType: TextInputType.emailAddress,
+                      textInputType: TextInputType.phone,
                       controller: controller.phoneNumberController.value,
                       hintText: 'Phone Number',
-                      enable: false,
+                      enable: true,
                     ),
                     Column(
                       mainAxisAlignment: MainAxisAlignment.start,
